@@ -348,6 +348,16 @@ void tickRobotEyes() {
 
 void updateOled(const char* title, const char* line1 = "", const char* line2 = "", const char* line3 = "") {
   if (!oledFound) return;
+
+  // Deduplicate identical consecutive screens to prevent OLED flicker
+  static char lastScreen[160] = "";
+  char curScreen[160];
+  snprintf(curScreen, sizeof(curScreen), "%s|%s|%s|%s",
+           title ? title : "", line1 ? line1 : "", line2 ? line2 : "", line3 ? line3 : "");
+  if (strcmp(lastScreen, curScreen) == 0) return;
+  strncpy(lastScreen, curScreen, sizeof(lastScreen) - 1);
+  lastScreen[sizeof(lastScreen) - 1] = '\0';
+
   display.clearDisplay();
   drawStatusBar();
 
@@ -475,10 +485,11 @@ void loadServerConfig() {
 void saveWiFiCreds(const String& ssid, const String& pass) {
   if (ssid.length() == 0) return;
   prefs.begin("jarvis", false);
-  prefs.putString("ssid", ssid);
-  prefs.putString("pass", pass);
+  size_t sLen = prefs.putString("ssid", ssid);
+  size_t pLen = prefs.putString("pass", pass);
   prefs.end();
-  Serial.printf("[WiFi] Saved credentials to Flash -> SSID: %s\n", ssid.c_str());
+  Serial.printf("[WiFi] Saved to Flash -> SSID: '%s' (sLen=%u, pLen=%u)\n",
+                ssid.c_str(), (unsigned)sLen, (unsigned)pLen);
 }
 
 void loadWiFiCreds(String& ssid, String& pass) {
@@ -551,9 +562,15 @@ String buildSetupPage(const String& netListHtml, const String& statusBanner = ""
 }
 
 String scanNetworksHtml() {
-  int n = WiFi.scanNetworks(false, false);
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) {
+    // Still scanning — return a lightweight "please wait" placeholder
+    return F("<div class='net' style='color:#aaa;text-align:center;padding:14px'>&#128269; Scanning... page will refresh</div>");
+  }
   if (n <= 0) {
-    return F("<div class='net' style='color:#777'>No WiFi networks found. Tap Scan Again.</div>");
+    // Start a fresh async scan for next reload, return empty message
+    WiFi.scanNetworks(true, false);
+    return F("<div class='net' style='color:#777'>No WiFi found. Tap Scan Again.</div>");
   }
   String html;
   for (int i = 0; i < n && i < 15; i++) {
@@ -585,7 +602,9 @@ bool runSetupPortal(int timeoutSec = 0) {
   snprintf(passLine, sizeof(passLine), "Pass: %s", AP_PASS);
   updateOled("Setup Hotspot ON", apLine, passLine, "Open: 192.168.4.1");
 
-  String cachedNets = scanNetworksHtml();
+  // Start async scan IMMEDIATELY — results ready by the time user opens browser
+  WiFi.scanNetworks(true, false);
+  String cachedNets = F("<div class='net' style='color:#aaa;text-align:center;padding:14px'>&#128269; Scanning WiFi...</div>");
   DNSServer dnsServer;
   dnsServer.start(53, "*", WiFi.softAPIP());
 
@@ -593,23 +612,42 @@ bool runSetupPortal(int timeoutSec = 0) {
   bool portalConnected = false;
 
   portal.on("/", HTTP_GET, [&]() {
-    if (portal.hasArg("scan") || cachedNets.length() == 0) {
-      cachedNets = scanNetworksHtml();
+    if (portal.hasArg("scan")) {
+      // User pressed "Scan Again" — start fresh async scan
+      WiFi.scanDelete();
+      WiFi.scanNetworks(true, false);
+      cachedNets = F("<div class='net' style='color:#aaa;text-align:center;padding:14px'>&#128269; Scanning WiFi...</div>");
     }
+    // Update cache if scan is now complete
+    int scanState = WiFi.scanComplete();
+    if (scanState >= 0) {
+      cachedNets = scanNetworksHtml(); // Results ready, build list & free scan RAM
+    } else if (scanState == WIFI_SCAN_RUNNING) {
+      // Still scanning: return fast page with auto-refresh every 2s
+      String fastPage = F("<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>");
+      fastPage += F("<meta http-equiv='refresh' content='2'><title>Jarvis WiFi Setup</title>");
+      fastPage += F("<style>body{background:#080808;color:#e8e8e8;font-family:system-ui;display:flex;justify-content:center;padding:30px}");
+      fastPage += F(".card{max-width:420px;width:100%;background:#141414;border:1px solid #262626;border-radius:14px;padding:24px;text-align:center}");
+      fastPage += F("h2{color:#D41514;letter-spacing:1.5px}p{color:#888}</style></head><body><div class='card'>");
+      fastPage += F("<h2>JARVIS WIFI SETUP</h2><p>&#128269; Scanning for WiFi networks...<br><br>Page will refresh automatically in 2 seconds.</p></div></body></html>");
+      portal.sendHeader("Connection", "close");
+      portal.send(200, "text/html", fastPage);
+      return;
+    }
+    portal.sendHeader("Connection", "close");
     portal.send(200, "text/html", buildSetupPage(cachedNets));
   });
 
-  // Captive portal triggers for Android / iOS / Windows
-  auto sendMain = [&]() {
-    portal.send(200, "text/html", buildSetupPage(cachedNets));
-  };
-  portal.on("/generate_204", HTTP_GET, sendMain);
-  portal.on("/hotspot-detect.html", HTTP_GET, sendMain);
-  portal.on("/ncsi.txt", HTTP_GET, sendMain);
-  portal.onNotFound([&]() {
+  // Captive portal triggers for Android / iOS / Windows (redirect to / cleanly)
+  auto sendRedirect = [&]() {
+    portal.sendHeader("Connection", "close");
     portal.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
     portal.send(302, "text/plain", "");
-  });
+  };
+  portal.on("/generate_204", HTTP_GET, sendRedirect);
+  portal.on("/hotspot-detect.html", HTTP_GET, sendRedirect);
+  portal.on("/ncsi.txt", HTTP_GET, sendRedirect);
+  portal.onNotFound(sendRedirect);
 
   portal.on("/save", HTTP_POST, [&]() {
     String ssid = portal.arg("ssid");
@@ -627,35 +665,44 @@ bool runSetupPortal(int timeoutSec = 0) {
     if (port.length() > 0) port.toCharArray(serverPort, 8);
     saveServerConfig();
 
-    char ssidLine[32];
-    snprintf(ssidLine, sizeof(ssidLine), "SSID: %.20s", ssid.c_str());
-    updateOled("Testing WiFi...", ssidLine, "Connecting...", "Please wait");
-    Serial.printf("[Portal] Trying to connect to SSID: %s\n", ssid.c_str());
+    // ── FIX: Copy ssid/pass to char arrays BEFORE WiFi.begin() ──
+    // String objects from portal.arg() may get invalidated; char buffers are safe
+    char credSsid[64] = {0};
+    char credPass[64] = {0};
+    ssid.toCharArray(credSsid, sizeof(credSsid));
+    pass.toCharArray(credPass, sizeof(credPass));
+    Serial.printf("[Portal] SAVING CREDS: ssid='%s' pass_len=%d\n", credSsid, (int)pass.length());
 
+    char ssidLine[32];
+    snprintf(ssidLine, sizeof(ssidLine), "SSID: %.20s", credSsid);
+    updateOled("Testing WiFi...", ssidLine, "Connecting...", "Please wait");
+
+    WiFi.persistent(true);   // Let ESP32 NVS also cache creds as backup
     WiFi.disconnect(false);
-    delay(200);
-    WiFi.begin(ssid.c_str(), pass.length() > 0 ? pass.c_str() : NULL);
+    delay(300);
+    WiFi.begin(credSsid, credPass[0] != '\0' ? credPass : NULL);
 
     unsigned long startMs = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - startMs < 15000) {
-      delay(250);
+      delay(300);
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-      // Save explicitly BEFORE shutting down AP so Flash always remembers!
-      saveWiFiCreds(ssid, pass);
+      // Save IMMEDIATELY using our own Preferences so it survives all reboots
+      saveWiFiCreds(String(credSsid), String(credPass));
 
       String okHtml = F("<!DOCTYPE html><html><body style='background:#080808;color:#22c55e;font-family:system-ui;padding:30px;text-align:center'>");
       okHtml += F("<h2>&#9989; Connected!</h2><p style='color:#ccc'>ESP32 connected to <b>"); okHtml += htmlEscape(ssid); okHtml += F("</b></p>");
       okHtml += F("<p style='color:#888'>IP: "); okHtml += WiFi.localIP().toString(); okHtml += F("<br>Closing Jarvis-Setup Hotspot...</p></body></html>");
+      portal.sendHeader("Connection", "close");
       portal.send(200, "text/html", okHtml);
       delay(900);
       portalConnected = true;
     } else {
       WiFi.disconnect(false);
-      updateOled("Wrong Password?", apLine, passLine, "Try again on phone");
+      updateOled("Wrong Password?", apLine, passLine, "Try again on browser");
       Serial.println(F("[Portal] Connection failed. Keeping portal open."));
-      cachedNets = scanNetworksHtml();
+      portal.sendHeader("Connection", "close");
       portal.send(200, "text/html", buildSetupPage(cachedNets, "Failed to connect! Check password & make sure WiFi is 2.4GHz."));
     }
   });
@@ -694,6 +741,7 @@ bool tryConnectSavedWiFi(const String& ssid, const String& pass, int maxAttempts
     char ssidLine[32], tryLine[32];
     snprintf(ssidLine, sizeof(ssidLine), "SSID: %.20s", ssid.c_str());
     snprintf(tryLine, sizeof(tryLine), "Try %d/%d...", attempt, maxAttempts);
+    // ── FIX: Update OLED ONCE per attempt (not every 500ms tick) ──
     updateOled("Connecting WiFi...", ssidLine, tryLine, "Hold BOOT 7s=Setup");
     Serial.printf("[WiFi] Attempt %d/%d -> %s\n", attempt, maxAttempts, ssid.c_str());
 
@@ -703,7 +751,7 @@ bool tryConnectSavedWiFi(const String& ssid, const String& pass, int maxAttempts
     }
     WiFi.begin(ssid.c_str(), pass.length() > 0 ? pass.c_str() : NULL);
 
-    // Wait up to 6.5 seconds per attempt (13 x 500ms)
+    // Wait up to 6.5 seconds per attempt — no extra OLED calls inside the loop
     for (int w = 0; w < 13; w++) {
       if (WiFi.status() == WL_CONNECTED) {
         return true;
@@ -782,6 +830,7 @@ void setupWiFi() {
 
   configTime(19800, 0, "pool.ntp.org", "time.google.com"); // IST +5:30 live clock
   ntpConfigured = true;
+  delay(700); // Let user read IP calmly before switching to Robot Eyes
 }
 
 void openWiFiSetupPortal() {
@@ -1037,6 +1086,14 @@ void onWsMessage(WebsocketsMessage msg) {
       hudPercent = speakerVolume;
       hudUntilMs = millis() + 2200;
       if (state == IDLE) drawRobotEyes(EYE_NORMAL);
+    } else if (strcmp(action, "stop_audio") == 0) {
+      state = IDLE;
+      resetAudioRing();
+      i2s_zero_dma_buffer(I2S_SPK_PORT);
+      digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
+      drawRobotEyes(EYE_NORMAL, "Stopped");
+      oledHoldTextUntilMs = millis() + 1000;
+      Serial.println(F("[Audio] Stopped by server command."));
     }
   }
 }
@@ -1074,11 +1131,16 @@ void connectWS() {
   ws->onMessage(onWsMessage);
   ws->onEvent(onWsEvent);
 
-  drawRobotEyes(EYE_THINKING, useSSL ? "Connecting WSS..." : "Connecting WS...");
+  static bool firstWsTry = true;
+  if (firstWsTry) {
+    drawRobotEyes(EYE_THINKING, useSSL ? "Connecting WSS..." : "Connecting WS...");
+    firstWsTry = false;
+  }
 
   if (!ws->connect(serverIP, port, "/ws")) {
     Serial.println(F("[WS] Failed to connect. Will retry in 4s..."));
     drawRobotEyes(EYE_SAD, "Server Retry in 4s");
+    oledHoldTextUntilMs = millis() + 2500;
   }
 }
 
@@ -1199,6 +1261,20 @@ void checkHoldForWiFiSetup() {
   if (digitalRead(BTN_PIN) != LOW) return;
   delay(40); // Debounce
   if (digitalRead(BTN_PIN) != LOW) return;
+
+  // If currently playing audio/music, pressing BOOT stops playback immediately!
+  if (state == PLAYING) {
+    state = IDLE;
+    resetAudioRing();
+    i2s_zero_dma_buffer(I2S_SPK_PORT);
+    digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
+    if (wsConnected && ws) ws->send("{\"type\":\"stop_audio\"}");
+    drawRobotEyes(EYE_NORMAL, "Stopped");
+    oledHoldTextUntilMs = millis() + 1000;
+    Serial.println(F("[Audio] Stopped by BOOT button."));
+    while (digitalRead(BTN_PIN) == LOW) { delay(20); }
+    return;
+  }
 
   // If online & ready, record voice normally (holding >= 7s cancels & opens WiFi setup)
   if (WiFi.status() == WL_CONNECTED && wsConnected && state == IDLE) {
