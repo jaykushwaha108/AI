@@ -41,6 +41,7 @@
 #include <driver/i2s.h>
 #include <memory>
 #include <math.h>
+#include <time.h>
 
 using namespace websockets;
 
@@ -116,34 +117,255 @@ volatile bool audioStreamEnded = false;
 volatile bool oledReadyPending = false;
 volatile uint32_t underrunCount = 0;
 
+// Living Companion Robot Eyes & Phone HUD State
+enum EyeMood { EYE_NORMAL, EYE_LISTENING, EYE_THINKING, EYE_SPEAKING, EYE_SAD };
+bool ntpConfigured = false;
+unsigned long nextBlinkMs = 3000;
+unsigned long blinkUntilMs = 0;
+unsigned long nextLookMs = 2200;
+int8_t lookOffsetX = 0;
+int8_t lookOffsetY = 0;
+unsigned long lastOledAnimMs = 0;
+unsigned long oledHoldTextUntilMs = 0;
+unsigned long hudUntilMs = 0;
+bool hudIsVolume = true;
+int hudPercent = 80;
+bool hudLedOn = false;
+
 // ════════════════════════════════════════════════════════════
-//  OLED DISPLAY HELPERS
+//  OLED PHONE STATUS BAR + ANIMATED AI ROBOT EYES
 // ════════════════════════════════════════════════════════════
+void drawStatusBar() {
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  // Top-Left: Live IST Clock (or JARVIS before NTP sync)
+  struct tm timeinfo;
+  display.setCursor(2, 2);
+  if (ntpConfigured && getLocalTime(&timeinfo, 0)) {
+    char tbuf[8];
+    snprintf(tbuf, sizeof(tbuf), "%02d:%02d", timeinfo.tm_hour, timeinfo.tm_min);
+    display.print(tbuf);
+  } else {
+    display.print(F("JARVIS"));
+  }
+
+  // LED mini glowing bulb icon (x=48) when Room Light is ON
+  if (aiLedState) {
+    display.fillCircle(49, 6, 2, SSD1306_WHITE);
+    display.drawPixel(49, 2, SSD1306_WHITE);
+    display.drawPixel(49, 10, SSD1306_WHITE);
+    display.drawPixel(45, 6, SSD1306_WHITE);
+    display.drawPixel(53, 6, SSD1306_WHITE);
+  }
+
+  // Volume percentage badge (x=60..88)
+  char vbuf[8];
+  if (speakerVolume == 0) snprintf(vbuf, sizeof(vbuf), "MUTE");
+  else snprintf(vbuf, sizeof(vbuf), "V%d%%", (int)speakerVolume);
+  display.setCursor(59, 2);
+  display.print(vbuf);
+
+  // Server link cloud/badge icon (x=95..109)
+  if (wsConnected) {
+    display.fillRoundRect(95, 2, 13, 9, 2, SSD1306_WHITE);
+    display.setTextColor(SSD1306_BLACK);
+    display.setCursor(96, 3);
+    display.print(F("OK"));
+    display.setTextColor(SSD1306_WHITE);
+  } else {
+    display.drawRoundRect(95, 2, 13, 9, 2, SSD1306_WHITE);
+    display.setCursor(99, 3);
+    display.print(F("!"));
+  }
+
+  // WiFi 4-bar signal meter (x=113..126)
+  if (WiFi.status() == WL_CONNECTED) {
+    long rssi = WiFi.RSSI();
+    int bars = (rssi > -55) ? 4 : (rssi > -67) ? 3 : (rssi > -78) ? 2 : 1;
+    for (int b = 0; b < 4; b++) {
+      int h = 2 + b * 2;
+      int bx = 113 + b * 3;
+      int by = 10 - h;
+      if (b < bars) display.fillRect(bx, by, 2, h, SSD1306_WHITE);
+      else          display.drawPixel(bx, 9, SSD1306_WHITE);
+    }
+  } else {
+    display.drawLine(115, 3, 122, 10, SSD1306_WHITE);
+    display.drawLine(122, 3, 115, 10, SSD1306_WHITE);
+  }
+
+  display.drawLine(0, 13, 127, 13, SSD1306_WHITE);
+}
+
+void drawCenteredText(const char* text, int y) {
+  if (!text || strlen(text) == 0) return;
+  int len = strlen(text);
+  int maxChars = 21;
+  char buf[24];
+  if (len > maxChars) {
+    strncpy(buf, text, maxChars - 2);
+    buf[maxChars - 2] = '.';
+    buf[maxChars - 1] = '.';
+    buf[maxChars] = '\0';
+    len = maxChars;
+  } else {
+    strcpy(buf, text);
+  }
+  int x = (128 - len * 6) / 2;
+  if (x < 0) x = 0;
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(x, y);
+  display.print(buf);
+}
+
+void drawRobotEyes(EyeMood mood, const char* caption = nullptr) {
+  if (!oledFound) return;
+  display.clearDisplay();
+  drawStatusBar();
+
+  // 2-Second Phone HUD Overlay (Volume slider / LED toggle popup)
+  if (hudUntilMs > millis()) {
+    display.drawRoundRect(10, 19, 108, 38, 6, SSD1306_WHITE);
+    if (hudIsVolume) {
+      char t[24];
+      if (hudPercent == 0) snprintf(t, sizeof(t), "VOLUME : MUTE");
+      else snprintf(t, sizeof(t), "VOLUME : %d%%", hudPercent);
+      drawCenteredText(t, 25);
+      display.drawRoundRect(20, 39, 88, 10, 3, SSD1306_WHITE);
+      int fillW = (84 * hudPercent) / 100;
+      if (fillW > 0) display.fillRoundRect(22, 41, fillW, 6, 2, SSD1306_WHITE);
+    } else {
+      drawCenteredText(hudLedOn ? "ROOM LIGHT : ON" : "ROOM LIGHT : OFF", 28);
+      if (hudLedOn) display.fillCircle(64, 45, 5, SSD1306_WHITE);
+      else          display.drawCircle(64, 45, 5, SSD1306_WHITE);
+    }
+    display.display();
+    return;
+  }
+
+  const int cxL = 41;
+  const int cxR = 87;
+  const int cy  = 34;
+
+  if (mood == EYE_NORMAL) {
+    bool blinking = (millis() < blinkUntilMs);
+    if (blinking) {
+      display.fillRoundRect(cxL - 13, cy - 1, 26, 3, 1, SSD1306_WHITE);
+      display.fillRoundRect(cxR - 13, cy - 1, 26, 3, 1, SSD1306_WHITE);
+    } else {
+      int ox = lookOffsetX;
+      int oy = lookOffsetY;
+      display.fillRoundRect(cxL - 13 + ox, cy - 11 + oy, 26, 22, 6, SSD1306_WHITE);
+      display.fillRoundRect(cxR - 13 + ox, cy - 11 + oy, 26, 22, 6, SSD1306_WHITE);
+      // Cute dark eye shine dot
+      display.fillCircle(cxL - 4 + ox, cy - 4 + oy, 2, SSD1306_BLACK);
+      display.fillCircle(cxR - 4 + ox, cy - 4 + oy, 2, SSD1306_BLACK);
+    }
+  } else if (mood == EYE_LISTENING) {
+    // Wide alert eyes
+    display.fillRoundRect(cxL - 15, cy - 13, 30, 26, 8, SSD1306_WHITE);
+    display.fillRoundRect(cxR - 15, cy - 13, 30, 26, 8, SSD1306_WHITE);
+    display.fillCircle(cxL, cy, 4, SSD1306_BLACK);
+    display.fillCircle(cxR, cy, 4, SSD1306_BLACK);
+    display.fillCircle(cxL + 2, cy - 2, 1, SSD1306_WHITE);
+    display.fillCircle(cxR + 2, cy - 2, 1, SSD1306_WHITE);
+  } else if (mood == EYE_THINKING) {
+    // Curious half-squinted eyes glancing left/right with animated dots
+    int step = (millis() / 350) % 4;
+    int gx = (step == 1) ? -4 : (step == 3) ? 4 : 0;
+    display.fillRoundRect(cxL - 13 + gx, cy - 9, 26, 13, 5, SSD1306_WHITE);
+    display.fillRoundRect(cxR - 13 + gx, cy - 9, 26, 13, 5, SSD1306_WHITE);
+  } else if (mood == EYE_SPEAKING) {
+    // Happy smiling curved eyes (^  ^)
+    display.fillCircle(cxL, cy + 4, 13, SSD1306_WHITE);
+    display.fillCircle(cxR, cy + 4, 13, SSD1306_WHITE);
+    display.fillCircle(cxL, cy + 9, 12, SSD1306_BLACK);
+    display.fillCircle(cxR, cy + 9, 12, SSD1306_BLACK);
+    display.fillRect(cxL - 15, cy + 6, 30, 14, SSD1306_BLACK);
+    display.fillRect(cxR - 15, cy + 6, 30, 14, SSD1306_BLACK);
+  } else if (mood == EYE_SAD) {
+    // Droopy offline/error eyes
+    display.fillRoundRect(cxL - 13, cy - 7, 26, 16, 5, SSD1306_WHITE);
+    display.fillRoundRect(cxR - 13, cy - 7, 26, 16, 5, SSD1306_WHITE);
+    display.fillTriangle(cxL - 14, cy - 8, cxL + 2, cy - 8, cxL - 14, cy + 2, SSD1306_BLACK);
+    display.fillTriangle(cxR + 14, cy - 8, cxR - 2, cy - 8, cxR + 14, cy + 2, SSD1306_BLACK);
+  }
+
+  if (caption && strlen(caption) > 0) {
+    drawCenteredText(caption, 54);
+  } else if (mood == EYE_NORMAL) {
+    drawCenteredText(wsConnected ? "Ready | Hold BOOT" : "Connecting Server...", 54);
+  }
+
+  display.display();
+}
+
+void tickRobotEyes() {
+  if (!oledFound) return;
+  if (state == PLAYING || state == RECORDING) return; // Never touch I2C during live audio!
+  unsigned long now = millis();
+  if (now < oledHoldTextUntilMs) return;
+
+  if (hudUntilMs > 0 && now >= hudUntilMs) {
+    hudUntilMs = 0;
+    lastOledAnimMs = 0; // Force immediate redraw when HUD closes
+  }
+
+  // Blink scheduler (every 3.0 - 4.5s for 140ms)
+  if (now >= nextBlinkMs) {
+    blinkUntilMs = now + 140;
+    nextBlinkMs = now + 3000 + (now % 1600);
+    lastOledAnimMs = 0;
+  }
+
+  // Glance left / center / right every ~2.5s
+  if (now >= nextLookMs) {
+    int r = (now / 13) % 4;
+    lookOffsetX = (r == 0) ? -5 : (r == 1) ? 5 : 0;
+    lookOffsetY = (r == 2) ? -2 : 0;
+    nextLookMs = now + 2200 + (now % 1400);
+    lastOledAnimMs = 0;
+  }
+
+  unsigned long refreshInterval = (now < blinkUntilMs || hudUntilMs > now) ? 80 : (state == WAITING ? 350 : 400);
+  if (now - lastOledAnimMs < refreshInterval) return;
+  lastOledAnimMs = now;
+
+  if (state == WAITING) {
+    int dots = (now / 350) % 4;
+    const char* cap = (dots == 0) ? "Thinking" : (dots == 1) ? "Thinking." : (dots == 2) ? "Thinking.." : "Thinking...";
+    drawRobotEyes(EYE_THINKING, cap);
+  } else if (WiFi.status() != WL_CONNECTED) {
+    drawRobotEyes(EYE_SAD, "WiFi Lost - Retrying");
+  } else if (!wsConnected) {
+    drawRobotEyes(EYE_SAD, "Server Offline...");
+  } else {
+    drawRobotEyes(EYE_NORMAL);
+  }
+}
+
 void updateOled(const char* title, const char* line1 = "", const char* line2 = "", const char* line3 = "") {
   if (!oledFound) return;
   display.clearDisplay();
+  drawStatusBar();
 
-  // Header Bar
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
-  display.setCursor(18, 2);
-  display.print(F("JARVIS AI SYSTEM"));
-  display.drawLine(0, 12, 127, 12, SSD1306_WHITE);
-
-  // Content lines
-  display.setCursor(0, 18);
+  display.setCursor(0, 17);
   display.println(title);
 
   if (line1 && strlen(line1) > 0) {
-    display.setCursor(0, 30);
+    display.setCursor(0, 29);
     display.println(line1);
   }
   if (line2 && strlen(line2) > 0) {
-    display.setCursor(0, 42);
+    display.setCursor(0, 41);
     display.println(line2);
   }
   if (line3 && strlen(line3) > 0) {
-    display.setCursor(0, 54);
+    display.setCursor(0, 53);
     display.println(line3);
   }
 
@@ -557,6 +779,9 @@ void setupWiFi() {
   char srvLine[80];
   snprintf(srvLine, sizeof(srvLine), "Srv: %s:%s", serverIP, serverPort);
   updateOled("WiFi Connected!", ipLine, srvLine, "Connecting Server...");
+
+  configTime(19800, 0, "pool.ntp.org", "time.google.com"); // IST +5:30 live clock
+  ntpConfigured = true;
 }
 
 void openWiFiSetupPortal() {
@@ -575,6 +800,8 @@ void openWiFiSetupPortal() {
     char ipLine[32];
     snprintf(ipLine, sizeof(ipLine), "IP: %s", WiFi.localIP().toString().c_str());
     updateOled("WiFi Connected!", ipLine, "Portal Closed!", "Connecting Server...");
+    configTime(19800, 0, "pool.ntp.org", "time.google.com");
+    ntpConfigured = true;
     Serial.println(F("[Setup] New WiFi connected & portal closed!"));
     lastWsAttempt = 0;
   } else {
@@ -770,11 +997,11 @@ void onWsMessage(WebsocketsMessage msg) {
     Serial.printf("[Status] %s\n", txt);
     if (strcmp(txt, "Thinking...") == 0) {
       state = WAITING;
-      updateOled("Thinking...", "Processing query...", "Groq AI active", aiLedState ? "LED: ON" : "LED: OFF");
+      drawRobotEyes(EYE_THINKING, "Thinking...");
     } else if (strcmp(txt, "Ready") == 0) {
       state = IDLE;
       digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
-      updateOled("Status: Ready", "Hold BOOT to talk", "Server: Connected", aiLedState ? "LED: ON" : "LED: OFF");
+      drawRobotEyes(EYE_NORMAL);
     }
   } else if (strcmp(type, "audio_start") == 0) {
     const char* textSnippet = doc["text"] | "";
@@ -783,7 +1010,7 @@ void onWsMessage(WebsocketsMessage msg) {
     resetAudioRing();
     i2s_zero_dma_buffer(I2S_SPK_PORT);
     state = PLAYING;
-    updateOled("Speaking...", textSnippet, "Buffering audio...", aiLedState ? "LED: ON" : "LED: OFF");
+    drawRobotEyes(EYE_SPEAKING, textSnippet);
   } else if (strcmp(type, "audio_end") == 0) {
     Serial.println(F("[Audio] Stream received completely. Draining buffer..."));
     portENTER_CRITICAL(&ringMux);
@@ -799,16 +1026,17 @@ void onWsMessage(WebsocketsMessage msg) {
       bool on = (strcmp(ledstate, "on") == 0);
       ledSet(on);
       Serial.printf("[IoT] LED State -> %s\n", ledstate);
-      char foot[32];
-      snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", on ? "ON" : "OFF", (int)speakerVolume);
-      updateOled(on ? "IoT: LED ON" : "IoT: LED OFF", "Updated by AI", "Ready", foot);
+      hudIsVolume = false;
+      hudLedOn = on;
+      hudUntilMs = millis() + 2200;
+      if (state == IDLE) drawRobotEyes(EYE_NORMAL);
     } else if (strcmp(action, "volume") == 0) {
       int level = doc["level"] | 80;
       setSpeakerVolume(level, true);
-      char volLine[32], foot[32];
-      snprintf(volLine, sizeof(volLine), "Level: %d%%", (int)speakerVolume);
-      snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
-      updateOled("Speaker Volume", volLine, "Saved to ESP32", foot);
+      hudIsVolume = true;
+      hudPercent = speakerVolume;
+      hudUntilMs = millis() + 2200;
+      if (state == IDLE) drawRobotEyes(EYE_NORMAL);
     }
   }
 }
@@ -817,16 +1045,15 @@ void onWsEvent(WebsocketsEvent event, String data) {
   if (event == WebsocketsEvent::ConnectionOpened) {
     wsConnected = true;
     Serial.println(F("[WS] Connected to Jarvis Server!"));
-    char foot[32];
-    snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
-    updateOled("Server Connected!", "Status: Ready", "Hold BOOT to talk", foot);
+    drawRobotEyes(EYE_NORMAL, "Server Connected!");
+    oledHoldTextUntilMs = millis() + 1200;
   } else if (event == WebsocketsEvent::ConnectionClosed) {
     wsConnected = false;
     state = IDLE;
     resetAudioRing();
     i2s_zero_dma_buffer(I2S_SPK_PORT);
     Serial.println(F("[WS] Connection lost."));
-    updateOled("Server Offline", "Retrying connection...", serverIP, "Status: Reconnecting");
+    drawRobotEyes(EYE_SAD, "Server Offline...");
   } else if (event == WebsocketsEvent::GotPing) {
     if (ws) ws->pong();
   }
@@ -847,13 +1074,11 @@ void connectWS() {
   ws->onMessage(onWsMessage);
   ws->onEvent(onWsEvent);
 
-  char statusLine[80];
-  snprintf(statusLine, sizeof(statusLine), "%s:%d", serverIP, port);
-  updateOled(useSSL ? "Connecting WSS..." : "Connecting WS...", statusLine, "Please wait...", "Hold BOOT 7s=Setup");
+  drawRobotEyes(EYE_THINKING, useSSL ? "Connecting WSS..." : "Connecting WS...");
 
   if (!ws->connect(serverIP, port, "/ws")) {
     Serial.println(F("[WS] Failed to connect. Will retry in 4s..."));
-    updateOled("WS Connect Failed", statusLine, "Retrying in 4s...", "Hold BOOT 7s=Setup");
+    drawRobotEyes(EYE_SAD, "Server Retry in 4s");
   }
 }
 
@@ -868,7 +1093,7 @@ bool recordAndSend() {
 
   Serial.println(F("[MIC] Recording started... (Release BOOT to send, hold 7s = WiFi Setup)"));
   state = RECORDING;
-  updateOled("Listening...", "Speak into mic...", "Release BOOT to send", "Hold 7s = WiFi Setup");
+  drawRobotEyes(EYE_LISTENING, "Listening... Speak!");
 
   ws->send("{\"type\":\"start_audio\"}");
 
@@ -957,12 +1182,13 @@ bool recordAndSend() {
   if (sessionMaxPeak < 80) {
     state = IDLE;
     Serial.println(F("[MIC] WARNING: Zero/silent mic signal! Check SD=32 SCK=26 WS=25 VDD=3.3V"));
-    updateOled("No Mic Signal!", "Peak=0 (Silence)", "Check D32/D26/D25", "VDD=3.3V L/R=GND");
+    drawRobotEyes(EYE_SAD, "No Mic Signal!");
+    oledHoldTextUntilMs = millis() + 2500;
     return true;
   }
 
   state = WAITING;
-  updateOled("Thinking...", "Processing audio...", "Whisper + Groq AI");
+  drawRobotEyes(EYE_THINKING, "Thinking...");
   return true;
 }
 
@@ -1039,9 +1265,7 @@ void loop() {
   // Safe OLED update triggered by background AudioPlay task when speech finishes
   if (oledReadyPending) {
     oledReadyPending = false;
-    char foot[32];
-    snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
-    updateOled("Status: Ready", "Hold BOOT to talk", "Server: Connected", foot);
+    drawRobotEyes(EYE_NORMAL);
   }
 
   // 1. Always check BOOT button FIRST (works even if WiFi/WS is offline!)
@@ -1052,7 +1276,7 @@ void loop() {
     if (millis() - lastWifiAttempt >= 8000 || lastWifiAttempt == 0) {
       lastWifiAttempt = millis();
       Serial.println(F("[WiFi] Disconnected! Reconnecting..."));
-      updateOled("WiFi Lost!", "Reconnecting...", "Hold BOOT 7s=Setup");
+      drawRobotEyes(EYE_SAD, "WiFi Lost - Retrying");
       String s, p;
       loadWiFiCreds(s, p);
       if (s.length() > 0) {
@@ -1061,6 +1285,7 @@ void loop() {
         WiFi.reconnect();
       }
     }
+    tickRobotEyes();
     delay(20);
     return;
   }
@@ -1070,10 +1295,12 @@ void loop() {
     if (millis() - lastWsAttempt >= 4000 || lastWsAttempt == 0) {
       connectWS();
     }
+    tickRobotEyes();
     delay(20);
     return;
   }
 
   if (ws) ws->poll();
+  tickRobotEyes();
   delay(state == PLAYING ? 1 : 10);
 }
