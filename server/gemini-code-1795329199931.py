@@ -357,7 +357,26 @@ async def resolve_audio_stream(query: str, kind: str = "auto") -> tuple[str, str
     q_low = q_raw.lower()
 
     if q_raw.startswith(("http://", "https://")):
-        return (q_raw[:40], q_raw, "Direct URL")
+        # If user pasted a JioSaavn webpage URL (e.g. jiosaavn.com/song/tum-hi-ho/...), extract song name and search!
+        if "jiosaavn.com/" in q_low:
+            m = re.search(r"jiosaavn\.com/(?:song|album)/([^/?#]+)", q_low)
+            q_raw = m.group(1).replace("-", " ") if m else q_raw
+            q_low = q_raw.lower()
+        elif any(d in q_low for d in ("youtube.com/", "youtu.be/", "soundcloud.com/", "music.youtube.com/")):
+            try:
+                def _yt_url():
+                    cmd = ["yt-dlp", "-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "--get-title", "--get-url", q_raw]
+                    out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=18, text=True)
+                    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+                    return (lines[0], lines[-1]) if len(lines) >= 2 else (None, None)
+                yt_title, yt_url = await asyncio.to_thread(_yt_url)
+                if yt_url:
+                    return (yt_title or "Audio Stream", yt_url, "yt-dlp")
+            except Exception as e:
+                print("[MUSIC] URL yt-dlp error:", e)
+            return (None, "Ye link play nahi ho paya. Song ka naam likh kar try karo.", "")
+        else:
+            return (q_raw[:40], q_raw, "Direct URL")
 
     # 1. Instant reliable presets
     for key, val in RADIO_PRESETS.items():
