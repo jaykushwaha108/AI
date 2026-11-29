@@ -403,50 +403,39 @@ async def resolve_audio_stream(query: str, kind: str = "auto") -> tuple[str, str
             except Exception as e:
                 print("[MUSIC] RadioBrowser error:", e)
 
-        # 3. JioSaavn public search API (great for Hindi/Bollywood/English songs on Render)
-        for base in ("https://saavn.dev/api/search/songs", "https://jiosaavn-api-privatecvc2.vercel.app/search/songs"):
-            try:
-                url = f"{base}?query={urllib.parse.quote(q_raw)}&limit=3"
-                async with session.get(url, headers={"User-Agent": "JarvisESP32/2.0"}) as r:
-                    if r.status == 200:
-                        data = await r.json()
-                        results = (data.get("data") or {}).get("results") or []
-                        for song in results:
-                            dls = song.get("downloadUrl") or []
-                            if dls:
-                                # Pick medium/high bitrate (160kbps or 96kbps — fast & clean for 16kHz ESP32)
-                                chosen = dls[-1].get("url") or dls[-1].get("link")
-                                for d in dls:
-                                    if d.get("quality") in ("160kbps", "96kbps"):
-                                        chosen = d.get("url") or d.get("link") or chosen
-                                        break
-                                if chosen:
-                                    title = song.get("name", q_raw)
-                                    artists = (song.get("artists") or {}).get("primary") or []
-                                    if artists and isinstance(artists, list):
-                                        title = f"{title} - {artists[0].get('name', '')}"
-                                    return (title, chosen, "JioSaavn")
-            except Exception as e:
-                print(f"[MUSIC] Saavn ({base}) error:", e)
+        # 3. YouTube (yt-dlp) for specific songs
+        try:
+            def _ytdlp_extract():
+                cmd = [
+                    "yt-dlp", "-f", "bestaudio[ext=m4a]/bestaudio",
+                    "--no-playlist", "--get-title", "--get-url",
+                    f"ytsearch1:{q_raw}"
+                ]
+                out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=12, text=True)
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+                if len(lines) >= 2:
+                    return lines[0], lines[-1]
+                return None, None
+            yt_title, yt_url = await asyncio.to_thread(_ytdlp_extract)
+            if yt_url:
+                return (yt_title or q_raw, yt_url, "YouTube")
+        except Exception as e:
+            print("[MUSIC] yt-dlp error:", e)
 
-    # 4. Fallback: yt-dlp YouTube search
-    try:
-        def _ytdlp_extract():
-            cmd = [
-                "yt-dlp", "-f", "bestaudio[ext=m4a]/bestaudio",
-                "--no-playlist", "--get-title", "--get-url",
-                f"ytsearch1:{q_raw}"
-            ]
-            out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=18, text=True)
-            lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
-            if len(lines) >= 2:
-                return lines[0], lines[-1]
-            return None, None
-        yt_title, yt_url = await asyncio.to_thread(_ytdlp_extract)
-        if yt_url:
-            return (yt_title or q_raw, yt_url, "YouTube")
-    except Exception as e:
-        print("[MUSIC] yt-dlp fallback error:", e)
+        # 4. Fallback: Audius free open music API
+        try:
+            url = f"https://discoveryprovider.audius.co/v1/tracks/search?query={urllib.parse.quote(q_raw)}&limit=2"
+            async with session.get(url, headers={"User-Agent": "JarvisESP32/2.0"}) as r:
+                if r.status == 200:
+                    data = await r.json()
+                    tracks = data.get("data") or []
+                    if tracks:
+                        tid = tracks[0].get("id")
+                        title = tracks[0].get("title", q_raw)
+                        if tid:
+                            return (title, f"https://discoveryprovider.audius.co/v1/tracks/{tid}/stream", "Audius")
+        except Exception as e:
+            print("[MUSIC] Audius error:", e)
 
     return (None, "Kisi bhi source pe stream nahi mila.", "")
 
@@ -463,8 +452,8 @@ async def stop_music_stream(notify_esp32: bool = True):
     if task and not task.done():
         task.cancel()
         try:
-            await task
-        except (asyncio.CancelledError, Exception):
+            await asyncio.wait_for(task, timeout=0.5)
+        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
             pass
     was_playing = music_state.get("playing", False)
     music_state = {"playing": False, "title": "", "source": ""}
