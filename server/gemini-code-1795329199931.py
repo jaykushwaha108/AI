@@ -477,30 +477,77 @@ async def stop_music_stream(notify_esp32: bool = True):
 async def _stream_music_worker(ws: WebSocket, title: str, stream_url: str, source: str):
     global music_proc, music_state
     music_state = {"playing": True, "title": title, "source": source}
+    feeder_task = None
     try:
         await ws.send_text(json.dumps({"type": "audio_start", "text": f"♪ {title[:34]}"}))
         music_proc = await asyncio.create_subprocess_exec(
             FFMPEG_PATH,
-            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
-            "-i", stream_url,
+            "-loglevel", "error",
+            "-i", "pipe:0",
             "-f", "s16le", "-acodec", "pcm_s16le",
             "-ar", "16000", "-ac", "1", "pipe:1",
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL
+            stderr=subprocess.PIPE
         )
-        chunk_size = 4096  # ~128ms of 16kHz 16-bit mono PCM (32 KB/s)
-        burst_chunks = 6   # Fill ESP32 20KB pre-buffer quickly first
-        sent_chunks = 0
+
+        # Feed HTTP/HTTPS audio stream via aiohttp into ffmpeg stdin (avoids ffmpeg TLS/redirect issues)
+        async def _feed_ffmpeg():
+            try:
+                timeout = aiohttp.ClientTimeout(total=None, connect=12, sock_read=15)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.get(stream_url, headers={"User-Agent": "Mozilla/5.0 JarvisESP32/2.0"}, allow_redirects=True) as resp:
+                        if resp.status >= 400:
+                            print(f"[MUSIC] HTTP {resp.status} for {stream_url}")
+                            return
+                        async for raw_chunk in resp.content.iter_chunked(8192):
+                            if not music_proc or music_proc.stdin.is_closing():
+                                break
+                            music_proc.stdin.write(raw_chunk)
+                            await music_proc.stdin.drain()
+            except asyncio.CancelledError:
+                pass
+            except Exception as fe:
+                print("[MUSIC FEED ERROR]:", fe)
+            finally:
+                if music_proc and music_proc.stdin and not music_proc.stdin.is_closing():
+                    try:
+                        music_proc.stdin.close()
+                    except Exception:
+                        pass
+
+        feeder_task = asyncio.create_task(_feed_ffmpeg())
+
+        # Read exact 4096-byte PCM frames (~128ms) and pace at 32 KB/s with 1s lead buffer
+        loop = asyncio.get_running_loop()
+        start_t = loop.time()
+        total_sent = 0
+        lead_bytes = 32000  # Keep ~1.0s ahead in ESP32's 60KB ring buffer
+
         while True:
-            chunk = await music_proc.stdout.read(chunk_size)
-            if not chunk:
+            buf = bytearray()
+            while len(buf) < 4096:
+                part = await music_proc.stdout.read(4096 - len(buf))
+                if not part:
+                    break
+                buf.extend(part)
+            if not buf:
                 break
-            await ws.send_bytes(chunk)
-            sent_chunks += 1
-            if sent_chunks > burst_chunks:
-                await asyncio.sleep(0.115)  # Pace ~32 KB/s to match I2S playback
+            await ws.send_bytes(bytes(buf))
+            total_sent += len(buf)
+            if total_sent > lead_bytes:
+                target_elapsed = (total_sent - lead_bytes) / 32000.0
+                actual_elapsed = loop.time() - start_t
+                if target_elapsed > actual_elapsed:
+                    await asyncio.sleep(target_elapsed - actual_elapsed)
             else:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.005)
+
+        if total_sent == 0 and music_proc and music_proc.stderr:
+            err_msg = (await music_proc.stderr.read()).decode(errors="ignore").strip()
+            if err_msg:
+                print("[MUSIC FFMPEG STDERR]:", err_msg)
+
         await ws.send_text(json.dumps({"type": "audio_end"}))
     except asyncio.CancelledError:
         pass
@@ -511,6 +558,8 @@ async def _stream_music_worker(ws: WebSocket, title: str, stream_url: str, sourc
         except Exception:
             pass
     finally:
+        if feeder_task and not feeder_task.done():
+            feeder_task.cancel()
         if music_proc and music_proc.returncode is None:
             try:
                 music_proc.kill()
