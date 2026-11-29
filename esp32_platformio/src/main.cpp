@@ -170,16 +170,8 @@ void initOled() {
 
 // ════════════════════════════════════════════════════════════
 //  LED & SETTINGS HELPERS
+//  (LED_PIN is strictly controlled ONLY by AI / Dashboard commands)
 // ════════════════════════════════════════════════════════════
-void blinkLED(int times, int ms = 100) {
-  bool prev = aiLedState;
-  for (int i = 0; i < times; i++) {
-    digitalWrite(LED_PIN, HIGH); delay(ms);
-    digitalWrite(LED_PIN, LOW);  delay(ms);
-  }
-  digitalWrite(LED_PIN, prev ? HIGH : LOW);
-}
-
 void ledSet(bool on) {
   aiLedState = on;
   digitalWrite(LED_PIN, on ? HIGH : LOW);
@@ -537,7 +529,6 @@ void setupWiFi() {
     if (millis() - bootHold >= 1500) {
       Serial.println(F("[WiFi] BOOT held 1.5s at power-on -> Clearing saved WiFi!"));
       updateOled("WiFi Reset!", "Clearing saved WiFi", "Starting Setup AP...");
-      blinkLED(6, 60);
       clearWiFiCreds();
       savedSsid = "";
       savedPass = "";
@@ -566,8 +557,6 @@ void setupWiFi() {
   char srvLine[80];
   snprintf(srvLine, sizeof(srvLine), "Srv: %s:%s", serverIP, serverPort);
   updateOled("WiFi Connected!", ipLine, srvLine, "Connecting Server...");
-
-  blinkLED(3, 120);
 }
 
 void openWiFiSetupPortal() {
@@ -579,7 +568,6 @@ void openWiFiSetupPortal() {
   wsConnected = false;
   state = IDLE;
 
-  blinkLED(5, 70);
   updateOled("WiFi Setup Mode", "Clearing old WiFi...", "Starting Hotspot...");
   clearWiFiCreds();
 
@@ -588,7 +576,6 @@ void openWiFiSetupPortal() {
     snprintf(ipLine, sizeof(ipLine), "IP: %s", WiFi.localIP().toString().c_str());
     updateOled("WiFi Connected!", ipLine, "Portal Closed!", "Connecting Server...");
     Serial.println(F("[Setup] New WiFi connected & portal closed!"));
-    blinkLED(3, 120);
     lastWsAttempt = 0;
   } else {
     ESP.restart();
@@ -833,7 +820,6 @@ void onWsEvent(WebsocketsEvent event, String data) {
     char foot[32];
     snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
     updateOled("Server Connected!", "Status: Ready", "Hold BOOT to talk", foot);
-    blinkLED(2, 120);
   } else if (event == WebsocketsEvent::ConnectionClosed) {
     wsConnected = false;
     state = IDLE;
@@ -882,7 +868,6 @@ bool recordAndSend() {
 
   Serial.println(F("[MIC] Recording started... (Release BOOT to send, hold 7s = WiFi Setup)"));
   state = RECORDING;
-  digitalWrite(LED_PIN, HIGH);
   updateOled("Listening...", "Speak into mic...", "Release BOOT to send", "Hold 7s = WiFi Setup");
 
   ws->send("{\"type\":\"start_audio\"}");
@@ -1029,7 +1014,9 @@ void setup() {
   Serial.begin(115200);
   delay(400);
 
+  digitalWrite(LED_PIN, LOW);
   pinMode(LED_PIN, OUTPUT);
+  ledSet(false);
   pinMode(BTN_PIN, INPUT_PULLUP);
 
   Serial.println(F("\n=========================================="));
@@ -1037,7 +1024,6 @@ void setup() {
   Serial.println(F("=========================================="));
 
   initOled();
-  blinkLED(1, 300);
 
   setupWiFi();
   loadSpeakerVolume();
@@ -1067,7 +1053,6 @@ void loop() {
       lastWifiAttempt = millis();
       Serial.println(F("[WiFi] Disconnected! Reconnecting..."));
       updateOled("WiFi Lost!", "Reconnecting...", "Hold BOOT 7s=Setup");
-      blinkLED(2, 80);
       String s, p;
       loadWiFiCreds(s, p);
       if (s.length() > 0) {
