@@ -41,7 +41,6 @@
 #include <driver/i2s.h>
 #include <memory>
 #include <math.h>
-#include <time.h>
 
 using namespace websockets;
 
@@ -79,8 +78,8 @@ public:
 // ─────────────────── AUDIO CONFIG ───────────────────────────
 #define SAMPLE_RATE     16000
 #define MIC_BUF_LEN     512     // Mono samples per WS packet (32ms)
-#define AUDIO_RING_SIZE 65536   // 64 KB RAM ring buffer (~2.05s of 16kHz audio)
-#define PREBUFFER_BYTES 24576   // Buffer 24 KB (~770ms) before starting speaker
+#define AUDIO_RING_SIZE 61440   // 60 KB RAM ring buffer (~1.92s of 16kHz audio)
+#define PREBUFFER_BYTES 20480   // Buffer 20 KB (~640ms) before starting speaker
 
 // ─────────────────── CONFIG DEFAULTS ────────────────────────
 #define AP_NAME        "Jarvis-Setup"
@@ -117,265 +116,34 @@ volatile bool audioStreamEnded = false;
 volatile bool oledReadyPending = false;
 volatile uint32_t underrunCount = 0;
 
-// Living Companion Robot Eyes & Phone HUD State
-enum EyeMood { EYE_NORMAL, EYE_LISTENING, EYE_THINKING, EYE_SPEAKING, EYE_SAD };
-bool ntpConfigured = false;
-unsigned long nextBlinkMs = 3000;
-unsigned long blinkUntilMs = 0;
-unsigned long nextLookMs = 2200;
-int8_t lookOffsetX = 0;
-int8_t lookOffsetY = 0;
-unsigned long lastOledAnimMs = 0;
-unsigned long oledHoldTextUntilMs = 0;
-unsigned long hudUntilMs = 0;
-bool hudIsVolume = true;
-int hudPercent = 80;
-bool hudLedOn = false;
-
 // ════════════════════════════════════════════════════════════
-//  OLED PHONE STATUS BAR + ANIMATED AI ROBOT EYES
+//  OLED DISPLAY HELPERS
 // ════════════════════════════════════════════════════════════
-void drawStatusBar() {
-  display.setTextSize(1);
-  display.setTextColor(SSD1306_WHITE);
-
-  // Top-Left: Live IST Clock (or JARVIS before NTP sync)
-  struct tm timeinfo;
-  display.setCursor(2, 2);
-  if (ntpConfigured && getLocalTime(&timeinfo, 0)) {
-    char tbuf[8];
-    snprintf(tbuf, sizeof(tbuf), "%02d:%02d", timeinfo.tm_hour, timeinfo.tm_min);
-    display.print(tbuf);
-  } else {
-    display.print(F("JARVIS"));
-  }
-
-  // LED mini glowing bulb icon (x=48) when Room Light is ON
-  if (aiLedState) {
-    display.fillCircle(49, 6, 2, SSD1306_WHITE);
-    display.drawPixel(49, 2, SSD1306_WHITE);
-    display.drawPixel(49, 10, SSD1306_WHITE);
-    display.drawPixel(45, 6, SSD1306_WHITE);
-    display.drawPixel(53, 6, SSD1306_WHITE);
-  }
-
-  // Volume percentage badge (x=60..88)
-  char vbuf[8];
-  if (speakerVolume == 0) snprintf(vbuf, sizeof(vbuf), "MUTE");
-  else snprintf(vbuf, sizeof(vbuf), "V%d%%", (int)speakerVolume);
-  display.setCursor(59, 2);
-  display.print(vbuf);
-
-  // Server link cloud/badge icon (x=95..109)
-  if (wsConnected) {
-    display.fillRoundRect(95, 2, 13, 9, 2, SSD1306_WHITE);
-    display.setTextColor(SSD1306_BLACK);
-    display.setCursor(96, 3);
-    display.print(F("OK"));
-    display.setTextColor(SSD1306_WHITE);
-  } else {
-    display.drawRoundRect(95, 2, 13, 9, 2, SSD1306_WHITE);
-    display.setCursor(99, 3);
-    display.print(F("!"));
-  }
-
-  // WiFi 4-bar signal meter (x=113..126)
-  if (WiFi.status() == WL_CONNECTED) {
-    long rssi = WiFi.RSSI();
-    int bars = (rssi > -55) ? 4 : (rssi > -67) ? 3 : (rssi > -78) ? 2 : 1;
-    for (int b = 0; b < 4; b++) {
-      int h = 2 + b * 2;
-      int bx = 113 + b * 3;
-      int by = 10 - h;
-      if (b < bars) display.fillRect(bx, by, 2, h, SSD1306_WHITE);
-      else          display.drawPixel(bx, 9, SSD1306_WHITE);
-    }
-  } else {
-    display.drawLine(115, 3, 122, 10, SSD1306_WHITE);
-    display.drawLine(122, 3, 115, 10, SSD1306_WHITE);
-  }
-
-  display.drawLine(0, 13, 127, 13, SSD1306_WHITE);
-}
-
-void drawCenteredText(const char* text, int y) {
-  if (!text || strlen(text) == 0) return;
-  int len = strlen(text);
-  int maxChars = 21;
-  char buf[24];
-  if (len > maxChars) {
-    strncpy(buf, text, maxChars - 2);
-    buf[maxChars - 2] = '.';
-    buf[maxChars - 1] = '.';
-    buf[maxChars] = '\0';
-    len = maxChars;
-  } else {
-    strcpy(buf, text);
-  }
-  int x = (128 - len * 6) / 2;
-  if (x < 0) x = 0;
-  display.setTextSize(1);
-  display.setTextColor(SSD1306_WHITE);
-  display.setCursor(x, y);
-  display.print(buf);
-}
-
-void drawRobotEyes(EyeMood mood, const char* caption = nullptr) {
-  if (!oledFound) return;
-  display.clearDisplay();
-  drawStatusBar();
-
-  // 2-Second Phone HUD Overlay (Volume slider / LED toggle popup)
-  if (hudUntilMs > millis()) {
-    display.drawRoundRect(10, 19, 108, 38, 6, SSD1306_WHITE);
-    if (hudIsVolume) {
-      char t[24];
-      if (hudPercent == 0) snprintf(t, sizeof(t), "VOLUME : MUTE");
-      else snprintf(t, sizeof(t), "VOLUME : %d%%", hudPercent);
-      drawCenteredText(t, 25);
-      display.drawRoundRect(20, 39, 88, 10, 3, SSD1306_WHITE);
-      int fillW = (84 * hudPercent) / 100;
-      if (fillW > 0) display.fillRoundRect(22, 41, fillW, 6, 2, SSD1306_WHITE);
-    } else {
-      drawCenteredText(hudLedOn ? "ROOM LIGHT : ON" : "ROOM LIGHT : OFF", 28);
-      if (hudLedOn) display.fillCircle(64, 45, 5, SSD1306_WHITE);
-      else          display.drawCircle(64, 45, 5, SSD1306_WHITE);
-    }
-    display.display();
-    return;
-  }
-
-  const int cxL = 41;
-  const int cxR = 87;
-  const int cy  = 34;
-
-  if (mood == EYE_NORMAL) {
-    bool blinking = (millis() < blinkUntilMs);
-    if (blinking) {
-      display.fillRoundRect(cxL - 13, cy - 1, 26, 3, 1, SSD1306_WHITE);
-      display.fillRoundRect(cxR - 13, cy - 1, 26, 3, 1, SSD1306_WHITE);
-    } else {
-      int ox = lookOffsetX;
-      int oy = lookOffsetY;
-      display.fillRoundRect(cxL - 13 + ox, cy - 11 + oy, 26, 22, 6, SSD1306_WHITE);
-      display.fillRoundRect(cxR - 13 + ox, cy - 11 + oy, 26, 22, 6, SSD1306_WHITE);
-      // Cute dark eye shine dot
-      display.fillCircle(cxL - 4 + ox, cy - 4 + oy, 2, SSD1306_BLACK);
-      display.fillCircle(cxR - 4 + ox, cy - 4 + oy, 2, SSD1306_BLACK);
-    }
-  } else if (mood == EYE_LISTENING) {
-    // Wide alert eyes
-    display.fillRoundRect(cxL - 15, cy - 13, 30, 26, 8, SSD1306_WHITE);
-    display.fillRoundRect(cxR - 15, cy - 13, 30, 26, 8, SSD1306_WHITE);
-    display.fillCircle(cxL, cy, 4, SSD1306_BLACK);
-    display.fillCircle(cxR, cy, 4, SSD1306_BLACK);
-    display.fillCircle(cxL + 2, cy - 2, 1, SSD1306_WHITE);
-    display.fillCircle(cxR + 2, cy - 2, 1, SSD1306_WHITE);
-  } else if (mood == EYE_THINKING) {
-    // Curious half-squinted eyes glancing left/right with animated dots
-    int step = (millis() / 350) % 4;
-    int gx = (step == 1) ? -4 : (step == 3) ? 4 : 0;
-    display.fillRoundRect(cxL - 13 + gx, cy - 9, 26, 13, 5, SSD1306_WHITE);
-    display.fillRoundRect(cxR - 13 + gx, cy - 9, 26, 13, 5, SSD1306_WHITE);
-  } else if (mood == EYE_SPEAKING) {
-    // Happy smiling curved eyes (^  ^)
-    display.fillCircle(cxL, cy + 4, 13, SSD1306_WHITE);
-    display.fillCircle(cxR, cy + 4, 13, SSD1306_WHITE);
-    display.fillCircle(cxL, cy + 9, 12, SSD1306_BLACK);
-    display.fillCircle(cxR, cy + 9, 12, SSD1306_BLACK);
-    display.fillRect(cxL - 15, cy + 6, 30, 14, SSD1306_BLACK);
-    display.fillRect(cxR - 15, cy + 6, 30, 14, SSD1306_BLACK);
-  } else if (mood == EYE_SAD) {
-    // Droopy offline/error eyes
-    display.fillRoundRect(cxL - 13, cy - 7, 26, 16, 5, SSD1306_WHITE);
-    display.fillRoundRect(cxR - 13, cy - 7, 26, 16, 5, SSD1306_WHITE);
-    display.fillTriangle(cxL - 14, cy - 8, cxL + 2, cy - 8, cxL - 14, cy + 2, SSD1306_BLACK);
-    display.fillTriangle(cxR + 14, cy - 8, cxR - 2, cy - 8, cxR + 14, cy + 2, SSD1306_BLACK);
-  }
-
-  if (caption && strlen(caption) > 0) {
-    drawCenteredText(caption, 54);
-  } else if (mood == EYE_NORMAL) {
-    drawCenteredText(wsConnected ? "Ready | Hold BOOT" : "Connecting Server...", 54);
-  }
-
-  display.display();
-}
-
-void tickRobotEyes() {
-  if (!oledFound) return;
-  if (state == PLAYING || state == RECORDING) return; // Never touch I2C during live audio!
-  unsigned long now = millis();
-  if (now < oledHoldTextUntilMs) return;
-
-  if (hudUntilMs > 0 && now >= hudUntilMs) {
-    hudUntilMs = 0;
-    lastOledAnimMs = 0; // Force immediate redraw when HUD closes
-  }
-
-  // Blink scheduler (every 3.0 - 4.5s for 140ms)
-  if (now >= nextBlinkMs) {
-    blinkUntilMs = now + 140;
-    nextBlinkMs = now + 3000 + (now % 1600);
-    lastOledAnimMs = 0;
-  }
-
-  // Glance left / center / right every ~2.5s
-  if (now >= nextLookMs) {
-    int r = (now / 13) % 4;
-    lookOffsetX = (r == 0) ? -5 : (r == 1) ? 5 : 0;
-    lookOffsetY = (r == 2) ? -2 : 0;
-    nextLookMs = now + 2200 + (now % 1400);
-    lastOledAnimMs = 0;
-  }
-
-  unsigned long refreshInterval = (now < blinkUntilMs || hudUntilMs > now) ? 80 : (state == WAITING ? 350 : 400);
-  if (now - lastOledAnimMs < refreshInterval) return;
-  lastOledAnimMs = now;
-
-  if (state == WAITING) {
-    int dots = (now / 350) % 4;
-    const char* cap = (dots == 0) ? "Thinking" : (dots == 1) ? "Thinking." : (dots == 2) ? "Thinking.." : "Thinking...";
-    drawRobotEyes(EYE_THINKING, cap);
-  } else if (WiFi.status() != WL_CONNECTED) {
-    drawRobotEyes(EYE_SAD, "WiFi Lost - Retrying");
-  } else if (!wsConnected) {
-    drawRobotEyes(EYE_SAD, "Server Offline...");
-  } else {
-    drawRobotEyes(EYE_NORMAL);
-  }
-}
-
 void updateOled(const char* title, const char* line1 = "", const char* line2 = "", const char* line3 = "") {
   if (!oledFound) return;
-
-  // Deduplicate identical consecutive screens to prevent OLED flicker
-  static char lastScreen[160] = "";
-  char curScreen[160];
-  snprintf(curScreen, sizeof(curScreen), "%s|%s|%s|%s",
-           title ? title : "", line1 ? line1 : "", line2 ? line2 : "", line3 ? line3 : "");
-  if (strcmp(lastScreen, curScreen) == 0) return;
-  strncpy(lastScreen, curScreen, sizeof(lastScreen) - 1);
-  lastScreen[sizeof(lastScreen) - 1] = '\0';
-
   display.clearDisplay();
-  drawStatusBar();
 
+  // Header Bar
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
-  display.setCursor(0, 17);
+  display.setCursor(18, 2);
+  display.print(F("JARVIS AI SYSTEM"));
+  display.drawLine(0, 12, 127, 12, SSD1306_WHITE);
+
+  // Content lines
+  display.setCursor(0, 18);
   display.println(title);
 
   if (line1 && strlen(line1) > 0) {
-    display.setCursor(0, 29);
+    display.setCursor(0, 30);
     display.println(line1);
   }
   if (line2 && strlen(line2) > 0) {
-    display.setCursor(0, 41);
+    display.setCursor(0, 42);
     display.println(line2);
   }
   if (line3 && strlen(line3) > 0) {
-    display.setCursor(0, 53);
+    display.setCursor(0, 54);
     display.println(line3);
   }
 
@@ -384,7 +152,6 @@ void updateOled(const char* title, const char* line1 = "", const char* line2 = "
 
 void initOled() {
   Wire.begin(OLED_SDA, OLED_SCL);
-  Wire.setClock(400000); // 400kHz fast I2C so OLED draws don't stall WS audio
   if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
     oledFound = true;
   } else if (display.begin(SSD1306_SWITCHCAPVCC, 0x3D)) {
@@ -486,11 +253,10 @@ void loadServerConfig() {
 void saveWiFiCreds(const String& ssid, const String& pass) {
   if (ssid.length() == 0) return;
   prefs.begin("jarvis", false);
-  size_t sLen = prefs.putString("ssid", ssid);
-  size_t pLen = prefs.putString("pass", pass);
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", pass);
   prefs.end();
-  Serial.printf("[WiFi] Saved to Flash -> SSID: '%s' (sLen=%u, pLen=%u)\n",
-                ssid.c_str(), (unsigned)sLen, (unsigned)pLen);
+  Serial.printf("[WiFi] Saved credentials to Flash -> SSID: %s\n", ssid.c_str());
 }
 
 void loadWiFiCreds(String& ssid, String& pass) {
@@ -563,15 +329,9 @@ String buildSetupPage(const String& netListHtml, const String& statusBanner = ""
 }
 
 String scanNetworksHtml() {
-  int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_RUNNING) {
-    // Still scanning — return a lightweight "please wait" placeholder
-    return F("<div class='net' style='color:#aaa;text-align:center;padding:14px'>&#128269; Scanning... page will refresh</div>");
-  }
+  int n = WiFi.scanNetworks(false, false);
   if (n <= 0) {
-    // Start a fresh async scan for next reload, return empty message
-    WiFi.scanNetworks(true, false);
-    return F("<div class='net' style='color:#777'>No WiFi found. Tap Scan Again.</div>");
+    return F("<div class='net' style='color:#777'>No WiFi networks found. Tap Scan Again.</div>");
   }
   String html;
   for (int i = 0; i < n && i < 15; i++) {
@@ -603,9 +363,7 @@ bool runSetupPortal(int timeoutSec = 0) {
   snprintf(passLine, sizeof(passLine), "Pass: %s", AP_PASS);
   updateOled("Setup Hotspot ON", apLine, passLine, "Open: 192.168.4.1");
 
-  // Start async scan IMMEDIATELY — results ready by the time user opens browser
-  WiFi.scanNetworks(true, false);
-  String cachedNets = F("<div class='net' style='color:#aaa;text-align:center;padding:14px'>&#128269; Scanning WiFi...</div>");
+  String cachedNets = scanNetworksHtml();
   DNSServer dnsServer;
   dnsServer.start(53, "*", WiFi.softAPIP());
 
@@ -613,42 +371,23 @@ bool runSetupPortal(int timeoutSec = 0) {
   bool portalConnected = false;
 
   portal.on("/", HTTP_GET, [&]() {
-    if (portal.hasArg("scan")) {
-      // User pressed "Scan Again" — start fresh async scan
-      WiFi.scanDelete();
-      WiFi.scanNetworks(true, false);
-      cachedNets = F("<div class='net' style='color:#aaa;text-align:center;padding:14px'>&#128269; Scanning WiFi...</div>");
+    if (portal.hasArg("scan") || cachedNets.length() == 0) {
+      cachedNets = scanNetworksHtml();
     }
-    // Update cache if scan is now complete
-    int scanState = WiFi.scanComplete();
-    if (scanState >= 0) {
-      cachedNets = scanNetworksHtml(); // Results ready, build list & free scan RAM
-    } else if (scanState == WIFI_SCAN_RUNNING) {
-      // Still scanning: return fast page with auto-refresh every 2s
-      String fastPage = F("<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>");
-      fastPage += F("<meta http-equiv='refresh' content='2'><title>Jarvis WiFi Setup</title>");
-      fastPage += F("<style>body{background:#080808;color:#e8e8e8;font-family:system-ui;display:flex;justify-content:center;padding:30px}");
-      fastPage += F(".card{max-width:420px;width:100%;background:#141414;border:1px solid #262626;border-radius:14px;padding:24px;text-align:center}");
-      fastPage += F("h2{color:#D41514;letter-spacing:1.5px}p{color:#888}</style></head><body><div class='card'>");
-      fastPage += F("<h2>JARVIS WIFI SETUP</h2><p>&#128269; Scanning for WiFi networks...<br><br>Page will refresh automatically in 2 seconds.</p></div></body></html>");
-      portal.sendHeader("Connection", "close");
-      portal.send(200, "text/html", fastPage);
-      return;
-    }
-    portal.sendHeader("Connection", "close");
     portal.send(200, "text/html", buildSetupPage(cachedNets));
   });
 
-  // Captive portal triggers for Android / iOS / Windows (redirect to / cleanly)
-  auto sendRedirect = [&]() {
-    portal.sendHeader("Connection", "close");
+  // Captive portal triggers for Android / iOS / Windows
+  auto sendMain = [&]() {
+    portal.send(200, "text/html", buildSetupPage(cachedNets));
+  };
+  portal.on("/generate_204", HTTP_GET, sendMain);
+  portal.on("/hotspot-detect.html", HTTP_GET, sendMain);
+  portal.on("/ncsi.txt", HTTP_GET, sendMain);
+  portal.onNotFound([&]() {
     portal.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
     portal.send(302, "text/plain", "");
-  };
-  portal.on("/generate_204", HTTP_GET, sendRedirect);
-  portal.on("/hotspot-detect.html", HTTP_GET, sendRedirect);
-  portal.on("/ncsi.txt", HTTP_GET, sendRedirect);
-  portal.onNotFound(sendRedirect);
+  });
 
   portal.on("/save", HTTP_POST, [&]() {
     String ssid = portal.arg("ssid");
@@ -666,44 +405,35 @@ bool runSetupPortal(int timeoutSec = 0) {
     if (port.length() > 0) port.toCharArray(serverPort, 8);
     saveServerConfig();
 
-    // ── FIX: Copy ssid/pass to char arrays BEFORE WiFi.begin() ──
-    // String objects from portal.arg() may get invalidated; char buffers are safe
-    char credSsid[64] = {0};
-    char credPass[64] = {0};
-    ssid.toCharArray(credSsid, sizeof(credSsid));
-    pass.toCharArray(credPass, sizeof(credPass));
-    Serial.printf("[Portal] SAVING CREDS: ssid='%s' pass_len=%d\n", credSsid, (int)pass.length());
-
     char ssidLine[32];
-    snprintf(ssidLine, sizeof(ssidLine), "SSID: %.20s", credSsid);
+    snprintf(ssidLine, sizeof(ssidLine), "SSID: %.20s", ssid.c_str());
     updateOled("Testing WiFi...", ssidLine, "Connecting...", "Please wait");
+    Serial.printf("[Portal] Trying to connect to SSID: %s\n", ssid.c_str());
 
-    WiFi.persistent(true);   // Let ESP32 NVS also cache creds as backup
     WiFi.disconnect(false);
-    delay(300);
-    WiFi.begin(credSsid, credPass[0] != '\0' ? credPass : NULL);
+    delay(200);
+    WiFi.begin(ssid.c_str(), pass.length() > 0 ? pass.c_str() : NULL);
 
     unsigned long startMs = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - startMs < 15000) {
-      delay(300);
+      delay(250);
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-      // Save IMMEDIATELY using our own Preferences so it survives all reboots
-      saveWiFiCreds(String(credSsid), String(credPass));
+      // Save explicitly BEFORE shutting down AP so Flash always remembers!
+      saveWiFiCreds(ssid, pass);
 
       String okHtml = F("<!DOCTYPE html><html><body style='background:#080808;color:#22c55e;font-family:system-ui;padding:30px;text-align:center'>");
       okHtml += F("<h2>&#9989; Connected!</h2><p style='color:#ccc'>ESP32 connected to <b>"); okHtml += htmlEscape(ssid); okHtml += F("</b></p>");
       okHtml += F("<p style='color:#888'>IP: "); okHtml += WiFi.localIP().toString(); okHtml += F("<br>Closing Jarvis-Setup Hotspot...</p></body></html>");
-      portal.sendHeader("Connection", "close");
       portal.send(200, "text/html", okHtml);
       delay(900);
       portalConnected = true;
     } else {
       WiFi.disconnect(false);
-      updateOled("Wrong Password?", apLine, passLine, "Try again on browser");
+      updateOled("Wrong Password?", apLine, passLine, "Try again on phone");
       Serial.println(F("[Portal] Connection failed. Keeping portal open."));
-      portal.sendHeader("Connection", "close");
+      cachedNets = scanNetworksHtml();
       portal.send(200, "text/html", buildSetupPage(cachedNets, "Failed to connect! Check password & make sure WiFi is 2.4GHz."));
     }
   });
@@ -742,7 +472,6 @@ bool tryConnectSavedWiFi(const String& ssid, const String& pass, int maxAttempts
     char ssidLine[32], tryLine[32];
     snprintf(ssidLine, sizeof(ssidLine), "SSID: %.20s", ssid.c_str());
     snprintf(tryLine, sizeof(tryLine), "Try %d/%d...", attempt, maxAttempts);
-    // ── FIX: Update OLED ONCE per attempt (not every 500ms tick) ──
     updateOled("Connecting WiFi...", ssidLine, tryLine, "Hold BOOT 7s=Setup");
     Serial.printf("[WiFi] Attempt %d/%d -> %s\n", attempt, maxAttempts, ssid.c_str());
 
@@ -752,7 +481,7 @@ bool tryConnectSavedWiFi(const String& ssid, const String& pass, int maxAttempts
     }
     WiFi.begin(ssid.c_str(), pass.length() > 0 ? pass.c_str() : NULL);
 
-    // Wait up to 6.5 seconds per attempt — no extra OLED calls inside the loop
+    // Wait up to 6.5 seconds per attempt (13 x 500ms)
     for (int w = 0; w < 13; w++) {
       if (WiFi.status() == WL_CONNECTED) {
         return true;
@@ -828,10 +557,6 @@ void setupWiFi() {
   char srvLine[80];
   snprintf(srvLine, sizeof(srvLine), "Srv: %s:%s", serverIP, serverPort);
   updateOled("WiFi Connected!", ipLine, srvLine, "Connecting Server...");
-
-  configTime(19800, 0, "pool.ntp.org", "time.google.com"); // IST +5:30 live clock
-  ntpConfigured = true;
-  delay(700); // Let user read IP calmly before switching to Robot Eyes
 }
 
 void openWiFiSetupPortal() {
@@ -850,8 +575,6 @@ void openWiFiSetupPortal() {
     char ipLine[32];
     snprintf(ipLine, sizeof(ipLine), "IP: %s", WiFi.localIP().toString().c_str());
     updateOled("WiFi Connected!", ipLine, "Portal Closed!", "Connecting Server...");
-    configTime(19800, 0, "pool.ntp.org", "time.google.com");
-    ntpConfigured = true;
     Serial.println(F("[Setup] New WiFi connected & portal closed!"));
     lastWsAttempt = 0;
   } else {
@@ -1047,11 +770,11 @@ void onWsMessage(WebsocketsMessage msg) {
     Serial.printf("[Status] %s\n", txt);
     if (strcmp(txt, "Thinking...") == 0) {
       state = WAITING;
-      drawRobotEyes(EYE_THINKING, "Thinking...");
+      updateOled("Thinking...", "Processing query...", "Groq AI active", aiLedState ? "LED: ON" : "LED: OFF");
     } else if (strcmp(txt, "Ready") == 0) {
       state = IDLE;
       digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
-      drawRobotEyes(EYE_NORMAL);
+      updateOled("Status: Ready", "Hold BOOT to talk", "Server: Connected", aiLedState ? "LED: ON" : "LED: OFF");
     }
   } else if (strcmp(type, "audio_start") == 0) {
     const char* textSnippet = doc["text"] | "";
@@ -1060,7 +783,7 @@ void onWsMessage(WebsocketsMessage msg) {
     resetAudioRing();
     i2s_zero_dma_buffer(I2S_SPK_PORT);
     state = PLAYING;
-    drawRobotEyes(EYE_SPEAKING, textSnippet);
+    updateOled("Speaking...", textSnippet, "Buffering audio...", aiLedState ? "LED: ON" : "LED: OFF");
   } else if (strcmp(type, "audio_end") == 0) {
     Serial.println(F("[Audio] Stream received completely. Draining buffer..."));
     portENTER_CRITICAL(&ringMux);
@@ -1076,25 +799,16 @@ void onWsMessage(WebsocketsMessage msg) {
       bool on = (strcmp(ledstate, "on") == 0);
       ledSet(on);
       Serial.printf("[IoT] LED State -> %s\n", ledstate);
-      hudIsVolume = false;
-      hudLedOn = on;
-      hudUntilMs = millis() + 2200;
-      if (state == IDLE) drawRobotEyes(EYE_NORMAL);
+      char foot[32];
+      snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", on ? "ON" : "OFF", (int)speakerVolume);
+      updateOled(on ? "IoT: LED ON" : "IoT: LED OFF", "Updated by AI", "Ready", foot);
     } else if (strcmp(action, "volume") == 0) {
       int level = doc["level"] | 80;
       setSpeakerVolume(level, true);
-      hudIsVolume = true;
-      hudPercent = speakerVolume;
-      hudUntilMs = millis() + 2200;
-      if (state == IDLE) drawRobotEyes(EYE_NORMAL);
-    } else if (strcmp(action, "stop_audio") == 0) {
-      state = IDLE;
-      resetAudioRing();
-      i2s_zero_dma_buffer(I2S_SPK_PORT);
-      digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
-      drawRobotEyes(EYE_NORMAL, "Stopped");
-      oledHoldTextUntilMs = millis() + 1000;
-      Serial.println(F("[Audio] Stopped by server command."));
+      char volLine[32], foot[32];
+      snprintf(volLine, sizeof(volLine), "Level: %d%%", (int)speakerVolume);
+      snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
+      updateOled("Speaker Volume", volLine, "Saved to ESP32", foot);
     }
   }
 }
@@ -1103,15 +817,16 @@ void onWsEvent(WebsocketsEvent event, String data) {
   if (event == WebsocketsEvent::ConnectionOpened) {
     wsConnected = true;
     Serial.println(F("[WS] Connected to Jarvis Server!"));
-    drawRobotEyes(EYE_NORMAL, "Server Connected!");
-    oledHoldTextUntilMs = millis() + 1200;
+    char foot[32];
+    snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
+    updateOled("Server Connected!", "Status: Ready", "Hold BOOT to talk", foot);
   } else if (event == WebsocketsEvent::ConnectionClosed) {
     wsConnected = false;
     state = IDLE;
     resetAudioRing();
     i2s_zero_dma_buffer(I2S_SPK_PORT);
     Serial.println(F("[WS] Connection lost."));
-    drawRobotEyes(EYE_SAD, "Server Offline...");
+    updateOled("Server Offline", "Retrying connection...", serverIP, "Status: Reconnecting");
   } else if (event == WebsocketsEvent::GotPing) {
     if (ws) ws->pong();
   }
@@ -1132,16 +847,13 @@ void connectWS() {
   ws->onMessage(onWsMessage);
   ws->onEvent(onWsEvent);
 
-  static bool firstWsTry = true;
-  if (firstWsTry) {
-    drawRobotEyes(EYE_THINKING, useSSL ? "Connecting WSS..." : "Connecting WS...");
-    firstWsTry = false;
-  }
+  char statusLine[80];
+  snprintf(statusLine, sizeof(statusLine), "%s:%d", serverIP, port);
+  updateOled(useSSL ? "Connecting WSS..." : "Connecting WS...", statusLine, "Please wait...", "Hold BOOT 7s=Setup");
 
   if (!ws->connect(serverIP, port, "/ws")) {
     Serial.println(F("[WS] Failed to connect. Will retry in 4s..."));
-    drawRobotEyes(EYE_SAD, "Server Retry in 4s");
-    oledHoldTextUntilMs = millis() + 2500;
+    updateOled("WS Connect Failed", statusLine, "Retrying in 4s...", "Hold BOOT 7s=Setup");
   }
 }
 
@@ -1156,7 +868,7 @@ bool recordAndSend() {
 
   Serial.println(F("[MIC] Recording started... (Release BOOT to send, hold 7s = WiFi Setup)"));
   state = RECORDING;
-  drawRobotEyes(EYE_LISTENING, "Listening... Speak!");
+  updateOled("Listening...", "Speak into mic...", "Release BOOT to send", "Hold 7s = WiFi Setup");
 
   ws->send("{\"type\":\"start_audio\"}");
 
@@ -1245,13 +957,12 @@ bool recordAndSend() {
   if (sessionMaxPeak < 80) {
     state = IDLE;
     Serial.println(F("[MIC] WARNING: Zero/silent mic signal! Check SD=32 SCK=26 WS=25 VDD=3.3V"));
-    drawRobotEyes(EYE_SAD, "No Mic Signal!");
-    oledHoldTextUntilMs = millis() + 2500;
+    updateOled("No Mic Signal!", "Peak=0 (Silence)", "Check D32/D26/D25", "VDD=3.3V L/R=GND");
     return true;
   }
 
   state = WAITING;
-  drawRobotEyes(EYE_THINKING, "Thinking...");
+  updateOled("Thinking...", "Processing audio...", "Whisper + Groq AI");
   return true;
 }
 
@@ -1262,20 +973,6 @@ void checkHoldForWiFiSetup() {
   if (digitalRead(BTN_PIN) != LOW) return;
   delay(40); // Debounce
   if (digitalRead(BTN_PIN) != LOW) return;
-
-  // If currently playing audio/music, pressing BOOT stops playback immediately!
-  if (state == PLAYING) {
-    state = IDLE;
-    resetAudioRing();
-    i2s_zero_dma_buffer(I2S_SPK_PORT);
-    digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
-    if (wsConnected && ws) ws->send("{\"type\":\"stop_audio\"}");
-    drawRobotEyes(EYE_NORMAL, "Stopped");
-    oledHoldTextUntilMs = millis() + 1000;
-    Serial.println(F("[Audio] Stopped by BOOT button."));
-    while (digitalRead(BTN_PIN) == LOW) { delay(20); }
-    return;
-  }
 
   // If online & ready, record voice normally (holding >= 7s cancels & opens WiFi setup)
   if (WiFi.status() == WL_CONNECTED && wsConnected && state == IDLE) {
@@ -1342,7 +1039,9 @@ void loop() {
   // Safe OLED update triggered by background AudioPlay task when speech finishes
   if (oledReadyPending) {
     oledReadyPending = false;
-    drawRobotEyes(EYE_NORMAL);
+    char foot[32];
+    snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
+    updateOled("Status: Ready", "Hold BOOT to talk", "Server: Connected", foot);
   }
 
   // 1. Always check BOOT button FIRST (works even if WiFi/WS is offline!)
@@ -1353,7 +1052,7 @@ void loop() {
     if (millis() - lastWifiAttempt >= 8000 || lastWifiAttempt == 0) {
       lastWifiAttempt = millis();
       Serial.println(F("[WiFi] Disconnected! Reconnecting..."));
-      drawRobotEyes(EYE_SAD, "WiFi Lost - Retrying");
+      updateOled("WiFi Lost!", "Reconnecting...", "Hold BOOT 7s=Setup");
       String s, p;
       loadWiFiCreds(s, p);
       if (s.length() > 0) {
@@ -1362,7 +1061,6 @@ void loop() {
         WiFi.reconnect();
       }
     }
-    tickRobotEyes();
     delay(20);
     return;
   }
@@ -1372,15 +1070,10 @@ void loop() {
     if (millis() - lastWsAttempt >= 4000 || lastWsAttempt == 0) {
       connectWS();
     }
-    tickRobotEyes();
     delay(20);
     return;
   }
 
-  if (ws) {
-    ws->poll();
-    if (state == PLAYING) ws->poll();
-  }
-  tickRobotEyes();
+  if (ws) ws->poll();
   delay(state == PLAYING ? 1 : 10);
 }

@@ -6,4 +6,3 @@ imageio-ffmpeg
 python-dotenv
 websockets
 aiohttp
-yt-dlp
