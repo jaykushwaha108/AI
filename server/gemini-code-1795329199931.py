@@ -507,16 +507,16 @@ async def _stream_music_worker(ws: WebSocket, title: str, stream_url: str, sourc
 
         feeder_task = asyncio.create_task(_feed_ffmpeg())
 
-        # Read exact 4096-byte PCM frames (~128ms) and pace at 32 KB/s with 1s lead buffer
+        # Read exact 2048-byte PCM frames (~64ms) and pace at 32 KB/s with 1.37s lead buffer
         loop = asyncio.get_running_loop()
         start_t = loop.time()
         total_sent = 0
-        lead_bytes = 32000  # Keep ~1.0s ahead in ESP32's 60KB ring buffer
+        lead_bytes = 44000  # Keep ~1.37s ahead in ESP32's 72KB ring buffer
 
         while True:
             buf = bytearray()
-            while len(buf) < 4096:
-                part = await music_proc.stdout.read(4096 - len(buf))
+            while len(buf) < 2048:
+                part = await music_proc.stdout.read(2048 - len(buf))
                 if not part:
                     break
                 buf.extend(part)
@@ -623,10 +623,11 @@ async def esp32_ws(ws: WebSocket):
                         pcm_audio = await text_to_pcm(reply, settings["voice"])
 
                         await ws.send_text(json.dumps({"type": "audio_start", "text": reply[:40]}))
-                        chunk_size = 4096
-                        for i in range(0, len(pcm_audio), chunk_size):
+                        chunk_size = 2048
+                        for idx, i in enumerate(range(0, len(pcm_audio), chunk_size)):
                             await ws.send_bytes(pcm_audio[i:i + chunk_size])
-                            await asyncio.sleep(0.015)  # Fast streaming to keep ESP32 buffer full
+                            # Fill ESP32 28KB prebuffer quickly, then pace ~64KB/s so ring buffer never blocks loopTask
+                            await asyncio.sleep(0.008 if idx < 16 else 0.030)
                         await ws.send_text(json.dumps({"type": "audio_end"}))
                     except Exception as e:
                         print("[ERROR]:", e)

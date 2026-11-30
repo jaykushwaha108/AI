@@ -79,8 +79,8 @@ public:
 // ─────────────────── AUDIO CONFIG ───────────────────────────
 #define SAMPLE_RATE     16000
 #define MIC_BUF_LEN     512     // Mono samples per WS packet (32ms)
-#define AUDIO_RING_SIZE 61440   // 60 KB RAM ring buffer (~1.92s of 16kHz audio)
-#define PREBUFFER_BYTES 20480   // Buffer 20 KB (~640ms) before starting speaker
+#define AUDIO_RING_SIZE 73728   // 72 KB RAM ring buffer (~2.3s of 16kHz audio)
+#define PREBUFFER_BYTES 28672   // Buffer 28 KB (~900ms) before starting speaker
 
 // ─────────────────── CONFIG DEFAULTS ────────────────────────
 #define AP_NAME        "Jarvis-Setup"
@@ -384,6 +384,7 @@ void updateOled(const char* title, const char* line1 = "", const char* line2 = "
 
 void initOled() {
   Wire.begin(OLED_SDA, OLED_SCL);
+  Wire.setClock(400000); // 400kHz fast I2C so OLED draws don't stall WS audio
   if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
     oledFound = true;
   } else if (display.begin(SSD1306_SWITCHCAPVCC, 0x3D)) {
@@ -1376,7 +1377,10 @@ void loop() {
     return;
   }
 
-  if (ws) ws->poll();
+  if (ws) {
+    ws->poll();
+    if (state == PLAYING) ws->poll();
+  }
   tickRobotEyes();
   delay(state == PLAYING ? 1 : 10);
 }
