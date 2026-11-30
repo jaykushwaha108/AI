@@ -30,6 +30,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -117,6 +118,11 @@ volatile bool playbackStarted = false;
 volatile bool audioStreamEnded = false;
 volatile bool oledReadyPending = false;
 volatile uint32_t underrunCount = 0;
+
+// Dedicated HTTP Music Stream state (pauses WS while playing so only 1 TLS socket is open)
+volatile bool startHttpMusicPending = false;
+char musicTitle[48] = "";
+char musicPath[64]  = "/api/music/stream";
 
 // ════════════════════════════════════════════════════════════
 //  OLED DISPLAY HELPERS
@@ -812,6 +818,14 @@ void onWsMessage(WebsocketsMessage msg) {
       snprintf(volLine, sizeof(volLine), "Level: %d%%", (int)speakerVolume);
       snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
       updateOled("Speaker Volume", volLine, "Saved to ESP32", foot);
+    } else if (strcmp(action, "play_http") == 0) {
+      const char* t = doc["title"] | "Music";
+      const char* p = doc["path"]  | "/api/music/stream";
+      strncpy(musicTitle, t, sizeof(musicTitle) - 1);
+      musicTitle[sizeof(musicTitle) - 1] = '\0';
+      strncpy(musicPath, p, sizeof(musicPath) - 1);
+      musicPath[sizeof(musicPath) - 1] = '\0';
+      startHttpMusicPending = true;
     }
   }
 }
@@ -1008,6 +1022,171 @@ void checkHoldForWiFiSetup() {
 }
 
 // ════════════════════════════════════════════════════════════
+//  DEDICATED HTTP MUSIC STREAMER (Option 2)
+//  Closes WS temporarily so ESP32 has plenty of heap for 1 TLS socket
+// ════════════════════════════════════════════════════════════
+void runHttpMusicStream() {
+  Serial.printf("[MUSIC] Starting HTTP stream: %s -> %s\n", musicTitle, musicPath);
+  if (ws) {
+    ws->close();
+    ws.reset();
+  }
+  wsConnected = false;
+
+  normalizeServerConfig();
+  int port = atoi(serverPort);
+  bool useSSL = (port == 443);
+
+  std::unique_ptr<WiFiClient> client(useSSL ? (WiFiClient*)new WiFiClientSecure() : new WiFiClient());
+  if (useSSL) {
+    ((WiFiClientSecure*)client.get())->setInsecure();
+  }
+  client->setTimeout(10000);
+
+  updateOled("Loading Music...", musicTitle, "Connecting stream...", "Hold PTT to Stop");
+  if (!client->connect(serverIP, port)) {
+    Serial.println(F("[MUSIC] HTTP connect failed!"));
+    updateOled("Music Failed!", "Server unreachable", "Reconnecting AI...");
+    delay(800);
+    connectWS();
+    return;
+  }
+
+  client->print(String("GET ") + musicPath + " HTTP/1.1\r\n" +
+                "Host: " + serverIP + "\r\n" +
+                "User-Agent: JarvisESP32/2.0\r\n" +
+                "Connection: close\r\n\r\n");
+
+  // Read HTTP headers & detect Transfer-Encoding: chunked
+  bool isChunked = false;
+  int httpStatus = 0;
+  unsigned long hdrStart = millis();
+  while (client->connected() && millis() - hdrStart < 10000) {
+    String line = client->readStringUntil('\n');
+    line.trim();
+    if (line.startsWith("HTTP/")) {
+      int sp = line.indexOf(' ');
+      if (sp > 0) httpStatus = line.substring(sp + 1).toInt();
+    }
+    String low = line;
+    low.toLowerCase();
+    if (low.indexOf("transfer-encoding:") >= 0 && low.indexOf("chunked") >= 0) {
+      isChunked = true;
+    }
+    if (line.length() == 0) break; // End of headers
+  }
+
+  if (httpStatus >= 400 || httpStatus == 0) {
+    Serial.printf("[MUSIC] HTTP status=%d, aborting.\n", httpStatus);
+    client->stop();
+    updateOled("Music Error", "Stream not ready", "Reconnecting AI...");
+    delay(800);
+    connectWS();
+    return;
+  }
+
+  Serial.printf("[MUSIC] Streaming (HTTP %d, chunked=%d)\n", httpStatus, (int)isChunked);
+  resetAudioRing();
+  i2s_zero_dma_buffer(I2S_SPK_PORT);
+  state = PLAYING;
+  updateOled("Playing Music", musicTitle, "Press PTT to Stop", aiLedState ? "LED: ON" : "LED: OFF");
+
+  static uint8_t httpBuf[1024];
+  uint8_t oddByte = 0;
+  bool hasOddByte = false;
+  size_t chunkRemaining = 0;
+  bool userStopped = false;
+  unsigned long lastDataMs = millis();
+
+  while (state == PLAYING) {
+    // Instant stop when user presses PTT (GPIO 19)
+    if (digitalRead(PTT_PIN) == LOW) {
+      delay(30);
+      if (digitalRead(PTT_PIN) == LOW) {
+        userStopped = true;
+        Serial.println(F("[MUSIC] Stopped by PTT button."));
+        break;
+      }
+    }
+
+    int avail = client->available();
+    if (avail <= 0) {
+      if (!client->connected() || millis() - lastDataMs > 10000) break;
+      delay(2);
+      continue;
+    }
+    lastDataMs = millis();
+
+    if (isChunked) {
+      if (chunkRemaining == 0) {
+        String szLine = client->readStringUntil('\n');
+        szLine.trim();
+        if (szLine.length() == 0) continue;
+        chunkRemaining = (size_t)strtoul(szLine.c_str(), NULL, 16);
+        if (chunkRemaining == 0) break; // End of chunked stream
+      }
+      size_t toRead = min((size_t)avail, min(chunkRemaining, sizeof(httpBuf) - (hasOddByte ? 1 : 0)));
+      if (toRead == 0) { delay(1); continue; }
+      size_t offset = hasOddByte ? 1 : 0;
+      if (hasOddByte) { httpBuf[0] = oddByte; hasOddByte = false; }
+      int got = client->read(httpBuf + offset, toRead);
+      if (got > 0) {
+        chunkRemaining -= got;
+        size_t total = offset + got;
+        if (total & 1) {
+          oddByte = httpBuf[total - 1];
+          hasOddByte = true;
+          total--;
+        }
+        if (total > 0) pushAudioRing(httpBuf, total);
+      }
+    } else {
+      size_t toRead = min((size_t)avail, sizeof(httpBuf) - (hasOddByte ? 1 : 0));
+      size_t offset = hasOddByte ? 1 : 0;
+      if (hasOddByte) { httpBuf[0] = oddByte; hasOddByte = false; }
+      int got = client->read(httpBuf + offset, toRead);
+      if (got > 0) {
+        size_t total = offset + got;
+        if (total & 1) {
+          oddByte = httpBuf[total - 1];
+          hasOddByte = true;
+          total--;
+        }
+        if (total > 0) pushAudioRing(httpBuf, total);
+      }
+    }
+  }
+
+  client->stop();
+  if (userStopped) {
+    resetAudioRing();
+    i2s_zero_dma_buffer(I2S_SPK_PORT);
+    state = IDLE;
+    while (digitalRead(PTT_PIN) == LOW) delay(20);
+  } else {
+    // Natural end of song: let remaining ring buffer drain cleanly
+    portENTER_CRITICAL(&ringMux);
+    audioStreamEnded = true;
+    if (!playbackStarted && ringCount > 0) playbackStarted = true;
+    portEXIT_CRITICAL(&ringMux);
+    unsigned long drainWait = millis();
+    while (state == PLAYING && millis() - drainWait < 3000) {
+      if (digitalRead(PTT_PIN) == LOW) {
+        resetAudioRing();
+        i2s_zero_dma_buffer(I2S_SPK_PORT);
+        state = IDLE;
+        break;
+      }
+      delay(20);
+    }
+  }
+
+  digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
+  updateOled("Music Stopped", "Reconnecting AI...", "Please wait...");
+  connectWS();
+}
+
+// ════════════════════════════════════════════════════════════
 //  MAIN SETUP & LOOP
 // ════════════════════════════════════════════════════════════
 void setup() {
@@ -1037,6 +1216,12 @@ void setup() {
 }
 
 void loop() {
+  if (startHttpMusicPending) {
+    startHttpMusicPending = false;
+    runHttpMusicStream();
+    return;
+  }
+
   // Safe OLED update triggered by background AudioPlay task when speech finishes
   if (oledReadyPending) {
     oledReadyPending = false;

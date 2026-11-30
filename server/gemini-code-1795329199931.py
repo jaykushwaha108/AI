@@ -10,7 +10,9 @@ import sqlite3
 import asyncio
 import subprocess
 import unicodedata
+import urllib.parse
 from datetime import datetime
+import aiohttp
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from groq import Groq
@@ -65,6 +67,7 @@ FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 DB_PATH = "assistant.db"
 
 active_esp32: WebSocket | None = None
+music_state: dict = {"playing": False, "title": "", "source": "", "url": "", "session_id": 0}
 
 # Global: last known rate limit info from Groq response headers
 rate_limit_info: dict = {}
@@ -175,6 +178,28 @@ TOOLS = [
                 "required": ["level"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "play_music",
+            "description": "Call this ONLY when the user asks to play a song, music, bhajan, lo-fi, ambient sound, or radio station (e.g. 'Kesariya song bajao', 'Tum Hi Ho sunao', 'lofi music play karo', 'Hindi radio chalao', 'rain sound bajao').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Song name, artist + song, or radio/genre keyword (e.g. 'Kesariya', 'lofi', 'hindi radio', 'rain')."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["auto", "song", "radio"],
+                        "description": "Use 'radio' for live radio/FM/lofi/ambient streams, 'song' for a specific song by name, or 'auto'."
+                    }
+                },
+                "required": ["query"]
+            }
+        }
     }
 ]
 
@@ -266,6 +291,15 @@ async def ask_llm(user_text: str, ws) -> str:
                 if level == 0:
                     return "Speaker mute kar diya hai."
                 return f"Volume {level} percent set kar diya hai."
+            elif tc.function.name == "play_music":
+                args = json.loads(tc.function.arguments)
+                query = (args.get("query") or "").strip()
+                kind = args.get("kind", "auto")
+                target_ws = active_esp32 if active_esp32 else ws
+                ok, info = await trigger_http_music(target_ws, query, kind)
+                if ok:
+                    return f"__MUSIC_STARTED__:{info}"
+                return f"Maaf kijiye, {query} ka audio stream nahi mil paya. {info}"
 
     content = msg.content
     if not content and hasattr(msg, "reasoning") and msg.reasoning:
@@ -292,6 +326,116 @@ async def text_to_pcm(text: str, voice: str) -> bytes:
     )
     pcm_out, _ = proc.communicate(input=bytes(mp3_data))
     return pcm_out
+
+# ---------------- DEDICATED HTTP MUSIC & RADIO STREAMING ----------------
+RADIO_PRESETS = {
+    "lofi": ("Lo-Fi Beats (SomaFM)", "https://ice1.somafm.com/groovesalad-128-mp3", "Preset"),
+    "ambient": ("Ambient Drone (SomaFM)", "https://ice1.somafm.com/dronezone-128-mp3", "Preset"),
+    "rain": ("Deep Space / Rain Mood", "https://ice1.somafm.com/deepspaceone-128-mp3", "Preset"),
+    "chill": ("Indie Pop / Chill", "https://ice1.somafm.com/indiepop-128-mp3", "Preset"),
+}
+
+async def resolve_audio_stream(query: str, kind: str = "auto") -> tuple[str | None, str, str]:
+    q_raw = query.strip()
+    q_low = q_raw.lower()
+
+    if q_raw.startswith(("http://", "https://")):
+        if "jiosaavn.com/" in q_low:
+            m = re.search(r"jiosaavn\.com/(?:song|album)/([^/?#]+)", q_low)
+            q_raw = m.group(1).replace("-", " ") if m else q_raw
+            q_low = q_raw.lower()
+        elif any(d in q_low for d in ("youtube.com/", "youtu.be/", "soundcloud.com/", "music.youtube.com/")):
+            try:
+                def _yt_url():
+                    cmd = ["yt-dlp", "-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "--get-title", "--get-url", q_raw]
+                    out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=15, text=True)
+                    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+                    return (lines[0], lines[-1]) if len(lines) >= 2 else (None, None)
+                yt_title, yt_url = await asyncio.to_thread(_yt_url)
+                if yt_url:
+                    return (yt_title or "Audio Stream", yt_url, "yt-dlp")
+            except Exception as e:
+                print("[MUSIC] URL yt-dlp error:", e)
+            return (None, "Ye link play nahi ho paya. Song ka naam likh kar try karo.", "")
+        else:
+            return (q_raw[:40], q_raw, "Direct URL")
+
+    for key, val in RADIO_PRESETS.items():
+        if key in q_low and (kind == "radio" or len(q_low.split()) <= 3):
+            return val
+
+    timeout = aiohttp.ClientTimeout(total=10)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        if kind == "radio" or any(w in q_low for w in ("radio", "fm", "station", "mirchi", "vividh")):
+            clean_q = re.sub(r"\b(radio|fm|station|live|play|bajao|chalao|sunao)\b", "", q_low).strip()
+            params = {"name": clean_q or "hindi", "order": "votes", "reverse": "true", "limit": "5", "hidebroken": "true"}
+            if "hindi" in q_low or "bollywood" in q_low:
+                params = {"language": "hindi", "order": "votes", "reverse": "true", "limit": "5", "hidebroken": "true"}
+            try:
+                url = "https://de1.api.radio-browser.info/json/stations/search?" + urllib.parse.urlencode(params)
+                async with session.get(url, headers={"User-Agent": "JarvisESP32/2.0"}) as r:
+                    if r.status == 200:
+                        stations = await r.json()
+                        for st in stations:
+                            s_url = st.get("url_resolved") or st.get("url")
+                            if s_url and s_url.startswith("http"):
+                                return (st.get("name", "Live Radio").strip(), s_url, "RadioBrowser")
+            except Exception as e:
+                print("[MUSIC] RadioBrowser error:", e)
+
+        try:
+            def _ytdlp_extract():
+                cmd = [
+                    "yt-dlp", "-f", "bestaudio[ext=m4a]/bestaudio",
+                    "--no-playlist", "--get-title", "--get-url",
+                    f"ytsearch1:{q_raw}"
+                ]
+                out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=12, text=True)
+                lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+                if len(lines) >= 2:
+                    return lines[0], lines[-1]
+                return None, None
+            yt_title, yt_url = await asyncio.to_thread(_ytdlp_extract)
+            if yt_url:
+                return (yt_title or q_raw, yt_url, "YouTube")
+        except Exception as e:
+            print("[MUSIC] yt-dlp error:", e)
+
+        try:
+            url = f"https://discoveryprovider.audius.co/v1/tracks/search?query={urllib.parse.quote(q_raw)}&limit=2"
+            async with session.get(url, headers={"User-Agent": "JarvisESP32/2.0"}) as r:
+                if r.status == 200:
+                    data = await r.json()
+                    tracks = data.get("data") or []
+                    if tracks:
+                        tid = tracks[0].get("id")
+                        title = tracks[0].get("title", q_raw)
+                        if tid:
+                            return (title, f"https://discoveryprovider.audius.co/v1/tracks/{tid}/stream", "Audius")
+        except Exception as e:
+            print("[MUSIC] Audius error:", e)
+
+    return (None, "Kisi bhi source pe stream nahi mila.", "")
+
+async def trigger_http_music(ws: WebSocket | None, query: str, kind: str = "auto") -> tuple[bool, str]:
+    global music_state
+    if not query:
+        return (False, "Song ya radio ka naam batao.")
+    title, stream_url, source = await resolve_audio_stream(query, kind)
+    if not title or not stream_url:
+        return (False, stream_url or "Stream not found")
+    if ws is None or not hasattr(ws, "send_text"):
+        return (False, f"Found '{title}' ({source}), par ESP32 offline hai.")
+    sid = music_state.get("session_id", 0) + 1
+    music_state = {"playing": True, "title": title, "source": source, "url": stream_url, "session_id": sid}
+    await ws.send_text(json.dumps({
+        "type": "iot",
+        "action": "play_http",
+        "title": title[:34],
+        "path": f"/api/music/stream?sid={sid}"
+    }))
+    print(f"[MUSIC] Triggered HTTP stream sid={sid}: '{title}' ({source})")
+    return (True, f"{title} ({source})")
 
 # ---------------- WEBSOCKET FOR ESP32 ----------------
 @app.websocket("/ws")
@@ -331,6 +475,10 @@ async def esp32_ws(ws: WebSocket):
 
                         add_message("user", user_text)
                         reply = await ask_llm(user_text, ws)
+                        if reply.startswith("__MUSIC_STARTED__:"):
+                            music_title = reply.split(":", 1)[1]
+                            add_message("assistant", f"Playing: {music_title}")
+                            continue
                         add_message("assistant", reply)
 
                         settings = get_settings()
@@ -357,7 +505,12 @@ async def api_state():
         "connected": active_esp32 is not None,
         "settings": get_settings(),
         "history": get_history(20),
-        "rate_limit": rate_limit_info
+        "rate_limit": rate_limit_info,
+        "music": {
+            "playing": music_state.get("playing", False),
+            "title": music_state.get("title", ""),
+            "source": music_state.get("source", "")
+        }
     }
 
 @app.get("/api/limits")
@@ -383,6 +536,8 @@ async def api_test_chat(req: Request):
         add_message("user", user_text)
         ws_target = active_esp32 if active_esp32 else DummyWS()
         reply = await ask_llm(user_text, ws_target)
+        if reply.startswith("__MUSIC_STARTED__:"):
+            reply = "Playing: " + reply.split(":", 1)[1]
         add_message("assistant", reply)
         return {"reply": reply, "iot": iot_log}
     except Exception as e:
@@ -415,6 +570,88 @@ async def api_volume(level: int):
         await active_esp32.send_text(json.dumps({"type": "iot", "action": "volume", "level": level}))
         return {"ok": True, "level": level}
     return {"ok": True, "level": level, "note": "Saved (ESP32 offline, will sync on connect)"}
+
+@app.post("/api/music/play")
+async def api_music_play(req: Request):
+    body = await req.json()
+    query = (body.get("query") or "").strip()
+    kind = body.get("kind", "auto")
+    ok, info = await trigger_http_music(active_esp32, query, kind)
+    return {"ok": ok, "info": info, "music": {"playing": music_state.get("playing", False), "title": music_state.get("title", ""), "source": music_state.get("source", "")}}
+
+@app.post("/api/music/stop")
+async def api_music_stop():
+    global music_state
+    sid = music_state.get("session_id", 0) + 1
+    music_state = {"playing": False, "title": "", "source": "", "url": "", "session_id": sid}
+    return {"ok": True}
+
+@app.get("/api/music/stream")
+async def api_music_stream(sid: int = 0):
+    """Dedicated HTTP raw 16kHz 16-bit mono PCM stream for ESP32."""
+    global music_state
+    stream_url = music_state.get("url", "")
+    if not stream_url or (sid and sid != music_state.get("session_id")):
+        return StreamingResponse(iter([b""]), media_type="application/octet-stream", status_code=404)
+
+    active_sid = music_state.get("session_id")
+
+    async def pcm_generator():
+        global music_state
+        proc = await asyncio.create_subprocess_exec(
+            FFMPEG_PATH,
+            "-loglevel", "error",
+            "-i", "pipe:0",
+            "-f", "s16le", "-acodec", "pcm_s16le",
+            "-ar", "16000", "-ac", "1", "pipe:1",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE
+        )
+
+        async def _feed():
+            try:
+                timeout = aiohttp.ClientTimeout(total=None, connect=12, sock_read=15)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.get(stream_url, headers={"User-Agent": "Mozilla/5.0 JarvisESP32/2.0"}, allow_redirects=True) as resp:
+                        if resp.status >= 400:
+                            print(f"[HTTP STREAM] Upstream HTTP {resp.status} for {stream_url}")
+                            return
+                        async for raw_chunk in resp.content.iter_chunked(8192):
+                            if music_state.get("session_id") != active_sid or proc.stdin.is_closing():
+                                break
+                            proc.stdin.write(raw_chunk)
+                            await proc.stdin.drain()
+            except asyncio.CancelledError:
+                pass
+            except Exception as fe:
+                print("[HTTP STREAM FEED ERROR]:", fe)
+            finally:
+                if proc.stdin and not proc.stdin.is_closing():
+                    try:
+                        proc.stdin.close()
+                    except Exception:
+                        pass
+
+        feeder = asyncio.create_task(_feed())
+        try:
+            while music_state.get("session_id") == active_sid:
+                chunk = await proc.stdout.read(2048)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            if not feeder.done():
+                feeder.cancel()
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            if music_state.get("session_id") == active_sid:
+                music_state["playing"] = False
+
+    return StreamingResponse(pcm_generator(), media_type="application/octet-stream")
 
 @app.get("/api/speak")
 async def api_speak(text: str):
@@ -543,6 +780,7 @@ async def dashboard():
       <div class="nav-item" onclick="showPage('settings',this)"><span class="nav-icon">⚙️</span><span class="nav-label">Settings</span></div>
       <div class="nav-item" onclick="showPage('history',this)"><span class="nav-icon">📜</span><span class="nav-label">History</span></div>
       <div class="nav-item" onclick="showPage('iot',this)"><span class="nav-icon">💡</span><span class="nav-label">IoT / LED</span></div>
+      <div class="nav-item" onclick="showPage('music',this)"><span class="nav-icon">🎵</span><span class="nav-label">Music</span></div>
       <div class="nav-item" onclick="showPage('quota',this)"><span class="nav-icon">📊</span><span class="nav-label">API Quota</span></div>
     </nav>
     <div class="sidebar-footer" style="font-size:11px;color:var(--dim)">ESP32 &nbsp;<span id="espDot">●</span></div>
@@ -667,6 +905,37 @@ async def dashboard():
         </div>
       </div>
 
+      <!-- MUSIC -->
+      <div class="page" id="page-music">
+        <div class="card">
+          <div class="card-title">Now Playing on ESP32</div>
+          <div class="iot-row" style="margin-bottom:0">
+            <div>
+              <div id="musicTitle" style="font-size:15px;font-weight:700;color:var(--text)">Nothing playing</div>
+              <div id="musicSource" style="font-size:11px;color:var(--dim);margin-top:3px">Idle</div>
+            </div>
+            <button class="btn btn-red btn-sm" onclick="stopMusic()">⏹ Stop</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Play Any Song or URL</div>
+          <div class="input-row">
+            <input id="musicQuery" placeholder="Song naam likho (e.g. Kesariya, Tum Hi Ho) ya MP3 URL..." onkeydown="if(event.key==='Enter') playMusic()">
+            <button class="btn btn-primary" onclick="playMusic()">▶ Play</button>
+          </div>
+          <div id="musicStatus" style="margin-top:10px;font-size:12px;color:var(--dim)"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Live Radio &amp; Ambient Presets</div>
+          <div class="btn-row">
+            <button class="btn btn-ghost" onclick="playMusic('lofi','radio')">🎧 Lo-Fi Beats</button>
+            <button class="btn btn-ghost" onclick="playMusic('hindi radio','radio')">🇮🇳 Hindi Radio</button>
+            <button class="btn btn-ghost" onclick="playMusic('rain','radio')">🌧️ Rain / Ambient</button>
+            <button class="btn btn-ghost" onclick="playMusic('chill','radio')">🎶 Indie Chill</button>
+          </div>
+        </div>
+      </div>
+
       <!-- QUOTA -->
       <div class="page" id="page-quota">
         <div class="card">
@@ -702,7 +971,7 @@ async def dashboard():
     document.getElementById('page-'+id).classList.add('active');
     document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
     if(navEl)navEl.classList.add('active');
-    const t={chat:'Chat',settings:'Settings',history:'History',iot:'IoT / LED',quota:'API Quota'};
+    const t={chat:'Chat',settings:'Settings',history:'History',iot:'IoT / LED',music:'Music & Radio',quota:'API Quota'};
     document.getElementById('pageTitle').textContent=t[id]||id;
     if(id==='history')load();
   }
@@ -766,6 +1035,23 @@ async def dashboard():
     const m=document.getElementById('saveMsg');m.style.display='block';setTimeout(()=>m.style.display='none',2500);
   }
   async function ledCtrl(s){await fetch('/api/led/'+s,{method:'POST'});}
+  async function playMusic(presetQ,kind){
+    const inp=document.getElementById('musicQuery');
+    const q=(presetQ!==undefined?presetQ:inp.value).trim();
+    if(!q)return;
+    const st=document.getElementById('musicStatus');
+    st.style.color='var(--dim)';st.textContent='Searching & starting HTTP stream...';
+    const res=await fetch('/api/music/play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,kind:kind||'auto'})}).then(x=>x.json());
+    if(res.ok){st.style.color='var(--green)';st.textContent='▶ Streaming: '+res.info;}
+    else{st.style.color='var(--red)';st.textContent='Error: '+(res.info||'Failed');}
+    load();
+  }
+  async function stopMusic(){
+    await fetch('/api/music/stop',{method:'POST'});
+    const st=document.getElementById('musicStatus');
+    if(st){st.style.color='var(--dim)';st.textContent='Stopped.';}
+    load();
+  }
   async function setVolume(v){
     v=Math.max(0,Math.min(100,parseInt(v)||0));
     document.getElementById('volSlider').value=v;
@@ -799,6 +1085,12 @@ async def dashboard():
       if(r.history&&r.history.length>0){
         hl.innerHTML=r.history.map(m=>`<div class="hist-item"><div class="hist-role ${m.role}">${m.role.toUpperCase()} <span class="hist-time">${m.timestamp}</span></div><div>${escH(m.content)}</div></div>`).join('');
       }else{hl.innerHTML='<div style="color:var(--dim);font-size:13px">No history yet.</div>';}
+    }
+    const ms=r.music||{};
+    const mt=document.getElementById('musicTitle'),mso=document.getElementById('musicSource');
+    if(mt&&mso){
+      if(ms.playing){mt.textContent='🎵 '+ms.title;mt.style.color='var(--green)';mso.textContent='HTTP Stream via '+ms.source;}
+      else{mt.textContent='Nothing playing';mt.style.color='var(--text)';mso.textContent='Idle';}
     }
     const rl=r.rate_limit||{};
     if(rl.req_remaining!=null){
