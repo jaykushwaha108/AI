@@ -511,7 +511,7 @@ async def _stream_music_worker(ws: WebSocket, title: str, stream_url: str, sourc
         loop = asyncio.get_running_loop()
         start_t = loop.time()
         total_sent = 0
-        lead_bytes = 44000  # Keep ~1.37s ahead in ESP32's 72KB ring buffer
+        lead_bytes = 36000  # Keep ~1.12s ahead in ESP32's 64KB ring buffer
 
         while True:
             buf = bytearray()

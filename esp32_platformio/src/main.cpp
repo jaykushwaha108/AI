@@ -79,8 +79,8 @@ public:
 // ─────────────────── AUDIO CONFIG ───────────────────────────
 #define SAMPLE_RATE     16000
 #define MIC_BUF_LEN     512     // Mono samples per WS packet (32ms)
-#define AUDIO_RING_SIZE 73728   // 72 KB RAM ring buffer (~2.3s of 16kHz audio)
-#define PREBUFFER_BYTES 28672   // Buffer 28 KB (~900ms) before starting speaker
+#define AUDIO_RING_SIZE 65536   // 64 KB RAM ring buffer (~2.05s of 16kHz audio)
+#define PREBUFFER_BYTES 24576   // Buffer 24 KB (~770ms) before starting speaker
 
 // ─────────────────── CONFIG DEFAULTS ────────────────────────
 #define AP_NAME        "Jarvis-Setup"
