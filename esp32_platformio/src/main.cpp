@@ -15,9 +15,10 @@
          * BCLK           : GPIO 14
          * LRCLK          : GPIO 27
          * DIN            : GPIO 33
-     - Push to Talk Button: GPIO 0 (On-board BOOT button)
+     - Push to Talk Button: GPIO 19 (External button -> GND, INPUT_PULLUP)
          * Hold to Speak
-         * Hold 6s to Reset WiFi config
+     - WiFi Reset Button  : GPIO 0 (On-board BOOT button)
+         * Hold 7s to Reset WiFi config
 
    Features:
      - 0.96" I2C OLED Display (SSD1306 128x64) Live Status
@@ -54,7 +55,8 @@ public:
 
 // ─────────────────── PIN DEFINITIONS ────────────────────────
 #define LED_PIN       18    // Status / AI-controlled LED
-#define BTN_PIN        0    // ESP32 On-board BOOT Button (Press & hold = Speak)
+#define BTN_PIN        0    // ESP32 On-board BOOT Button (Hold 7s = WiFi Setup)
+#define PTT_PIN       19    // External Push-to-Talk Button (Default HIGH, Press to GND = LOW)
 
 // OLED Display (I2C)
 #define OLED_SDA       4
@@ -521,6 +523,7 @@ void setupWiFi() {
 
   // Require continuous 1.5s hold at boot to wipe WiFi (prevents accidental boot glitches)
   pinMode(BTN_PIN, INPUT_PULLUP);
+  pinMode(PTT_PIN, INPUT_PULLUP);
   if (digitalRead(BTN_PIN) == LOW) {
     unsigned long bootHold = millis();
     while (digitalRead(BTN_PIN) == LOW && millis() - bootHold < 1500) {
@@ -866,9 +869,9 @@ bool recordAndSend() {
     return true;
   }
 
-  Serial.println(F("[MIC] Recording started... (Release BOOT to send, hold 7s = WiFi Setup)"));
+  Serial.println(F("[MIC] Recording started... (Release PTT GPIO19 to send)"));
   state = RECORDING;
-  updateOled("Listening...", "Speak into mic...", "Release BOOT to send", "Hold 7s = WiFi Setup");
+  updateOled("Listening...", "Speak into mic...", "Release btn to send");
 
   ws->send("{\"type\":\"start_audio\"}");
 
@@ -885,15 +888,8 @@ bool recordAndSend() {
   bool dcInit = false;
   int32_t sessionMaxPeak = 0;
   int chunkCount = 0;
-  unsigned long recStart = millis();
 
-  while (digitalRead(BTN_PIN) == LOW) {
-    if (millis() - recStart >= RESET_HOLD_MS) {
-      ws->send("{\"type\":\"end_audio\"}");
-      digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
-      state = IDLE;
-      return false; // Trigger 7s WiFi Setup Portal!
-    }
+  while (digitalRead(PTT_PIN) == LOW) {
 
     bytesRead = 0;
     i2s_read(I2S_MIC_PORT, rawBuf, sizeof(rawBuf), &bytesRead, portMAX_DELAY);
@@ -967,23 +963,27 @@ bool recordAndSend() {
 }
 
 // ════════════════════════════════════════════════════════════
-//  7-SECOND BOOT BUTTON HOLD CHECK (Works anytime!)
+//  PTT (GPIO 19) & 7-SECOND BOOT BUTTON (GPIO 0) CHECK
 // ════════════════════════════════════════════════════════════
 void checkHoldForWiFiSetup() {
+  // 1. External Push-to-Talk Button (GPIO 19: default HIGH, pressed to GND = LOW)
+  if (digitalRead(PTT_PIN) == LOW) {
+    delay(30); // Debounce
+    if (digitalRead(PTT_PIN) == LOW) {
+      if (WiFi.status() == WL_CONNECTED && wsConnected && state == IDLE) {
+        recordAndSend();
+      } else {
+        while (digitalRead(PTT_PIN) == LOW) delay(20);
+      }
+      return;
+    }
+  }
+
+  // 2. On-board BOOT Button (GPIO 0): Long press 7s = Open WiFi Setup Portal
   if (digitalRead(BTN_PIN) != LOW) return;
   delay(40); // Debounce
   if (digitalRead(BTN_PIN) != LOW) return;
 
-  // If online & ready, record voice normally (holding >= 7s cancels & opens WiFi setup)
-  if (WiFi.status() == WL_CONNECTED && wsConnected && state == IDLE) {
-    bool normalFinish = recordAndSend();
-    if (!normalFinish) {
-      openWiFiSetupPortal();
-    }
-    return;
-  }
-
-  // If offline (WiFi lost or WS failed), immediately show 7-second countdown on OLED!
   unsigned long holdStart = millis();
   int lastSecShown = -1;
   while (digitalRead(BTN_PIN) == LOW) {
@@ -1018,6 +1018,7 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   ledSet(false);
   pinMode(BTN_PIN, INPUT_PULLUP);
+  pinMode(PTT_PIN, INPUT_PULLUP);
 
   Serial.println(F("\n=========================================="));
   Serial.println(F("   JARVIS ESP32 — Booting (PlatformIO)    "));
@@ -1032,7 +1033,7 @@ void setup() {
   xTaskCreatePinnedToCore(audioPlaybackTask, "AudioPlay", 4096, NULL, 2, NULL, 1);
   connectWS();
 
-  Serial.println(F("[Ready] Hold BOOT to talk | Hold 7s for WiFi Setup!"));
+  Serial.println(F("[Ready] Hold PTT (GPIO 19) to talk | Hold BOOT 7s for WiFi Setup!"));
 }
 
 void loop() {
