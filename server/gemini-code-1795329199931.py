@@ -90,12 +90,20 @@ def init_db():
             timestamp TEXT
         )
     """)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fact TEXT UNIQUE,
+            created_at TEXT
+        )
+    """)
     defaults = {
         "name": "Jarvis",
         "prompt": "Tum ek ultra-smart, friendly aur natural human-like AI companion ho, bilkul ChatGPT aur Gemini ki tarah. Baat karne ka andaaz natural, casual aur empathetic hona chahiye (Hindi/Hinglish). Current facts: Current year 2026 hai. India me 28 states aur 8 UTs hain. Madhya Pradesh ke Chief Minister Dr. Mohan Yadav hain. PM Narendra Modi hain. Agar user tumhe correct kare ya bole galat answer hai to bina behes kiye vinamrata se samjho aur update do. Response short, clear aur natural 1-3 sentences me do.",
         "voice": "hi-IN-SwaraNeural",
         "model": "openai/gpt-oss-120b",
-        "volume": "80"
+        "volume": "80",
+        "city": "Indore"
     }
     for k, v in defaults.items():
         c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
@@ -141,6 +149,43 @@ def clear_history():
     conn.execute("DELETE FROM messages")
     conn.commit()
     conn.close()
+
+def add_memory(fact: str):
+    fact = fact.strip()
+    if not fact:
+        return
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "INSERT OR REPLACE INTO memories (fact, created_at) VALUES (?, ?)",
+        (fact, datetime.now().strftime("%d-%m-%Y %H:%M"))
+    )
+    conn.commit()
+    conn.close()
+
+def get_memories(limit=30):
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute(
+        "SELECT id, fact, created_at FROM memories ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    conn.close()
+    return [{"id": r[0], "fact": r[1], "created_at": r[2]} for r in rows]
+
+def delete_memory(mem_id: int):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
+    conn.commit()
+    conn.close()
+
+def forget_memory_matching(keyword: str) -> int:
+    kw = keyword.strip().lower()
+    if not kw:
+        return 0
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.execute("DELETE FROM memories WHERE LOWER(fact) LIKE ?", (f"%{kw}%",))
+    deleted = cur.rowcount
+    conn.commit()
+    conn.close()
+    return deleted
 
 init_db()
 
@@ -200,6 +245,56 @@ TOOLS = [
                 "required": ["query"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Call this when the user asks about live weather, temperature, rain, or mausam for any city or their default city (e.g. 'aaj ka mausam kaisa hai', 'Delhi me weather kya hai', 'kya aaj barish hogi').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {
+                        "type": "string",
+                        "description": "City name (e.g. 'Indore', 'Delhi', 'Mumbai'). Leave empty to use user's saved default city."
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_memory",
+            "description": "Call this when the user tells you something personal to remember long-term across reboots (e.g. 'yaad rakhna mera naam Jay hai', 'mera shehar Bhopal hai', 'mujhe chai pasand hai', 'remember my birthday is 5 May').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "fact": {
+                        "type": "string",
+                        "description": "Concise third-person or clear statement of the fact to remember (e.g. 'User ka naam Jay hai', 'User ka shehar Bhopal hai')."
+                    }
+                },
+                "required": ["fact"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "forget_memory",
+            "description": "Call this when the user asks to forget a previously remembered personal fact (e.g. 'mera naam bhool jao', 'birthday wali memory delete karo').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "keyword": {
+                        "type": "string",
+                        "description": "Keyword of the memory to delete (e.g. 'naam', 'birthday', 'Bhopal')."
+                    }
+                },
+                "required": ["keyword"]
+            }
+        }
     }
 ]
 
@@ -241,13 +336,91 @@ def transcribe_audio(pcm_bytes: bytes) -> str:
         return ""
     return text
 
+WMO_WEATHER_MAP = {
+    0: "saaf aasman",
+    1: "halka saaf",
+    2: "thoda badal",
+    3: "badal chhaye hue",
+    45: "dhund",
+    48: "kohra",
+    51: "halki boonda-baandi",
+    53: "boonda-baandi",
+    55: "tez boonda-baandi",
+    61: "halki barish",
+    63: "barish",
+    65: "tez barish",
+    71: "halki barf-baari",
+    80: "halki barish ke chhinte",
+    81: "barish",
+    82: "tez barish",
+    95: "aandhi aur bijli ke saath barish",
+}
+
+async def fetch_weather(city: str) -> str:
+    city = (city or "").strip() or get_settings().get("city", "Indore")
+    timeout = aiohttp.ClientTimeout(total=8)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(city)}&count=1&language=en&format=json"
+            async with session.get(geo_url) as r:
+                geo = await r.json()
+            results = geo.get("results") or []
+            if not results:
+                return f"Maaf kijiye, {city} ka weather data nahi mil paya."
+            loc = results[0]
+            lat, lon = loc["latitude"], loc["longitude"]
+            loc_name = loc.get("name", city)
+
+            w_url = (
+                f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+                f"&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
+                f"&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1"
+            )
+            async with session.get(w_url) as r:
+                w = await r.json()
+
+            cur = w.get("current") or {}
+            daily = w.get("daily") or {}
+            temp = cur.get("temperature_2m")
+            feels = cur.get("apparent_temperature")
+            hum = cur.get("relative_humidity_2m")
+            code = cur.get("weather_code", 0)
+            cond = WMO_WEATHER_MAP.get(code, "normal mausam")
+            tmax = (daily.get("temperature_2m_max") or [None])[0]
+            tmin = (daily.get("temperature_2m_min") or [None])[0]
+            rain_p = (daily.get("precipitation_probability_max") or [None])[0]
+
+            msg = f"{loc_name} mein abhi {temp} degree Celsius hai aur {cond} hai, feels like {feels} degree."
+            if tmax is not None and tmin is not None:
+                msg += f" Aaj max {tmax} aur min {tmin} degree rahega."
+            if rain_p is not None and rain_p > 15:
+                msg += f" Barish ka {rain_p}% chance hai."
+            elif hum is not None:
+                msg += f" Humidity {hum}% hai."
+            return msg
+    except Exception as e:
+        print("[WEATHER ERROR]:", e)
+        return "Abhi live weather fetch karne mein dikkat aa rahi hai."
+
 async def ask_llm(user_text: str, ws) -> str:
     global rate_limit_info
     settings = get_settings()
     history = get_history(limit=10)
+    memories = get_memories(limit=20)
 
     cur_vol = settings.get("volume", "80")
-    messages = [{"role": "system", "content": f"Your name is {settings['name']}. {settings['prompt']} Current ESP32 speaker volume is {cur_vol}%."}]
+    cur_city = settings.get("city", "Indore")
+    mem_block = ""
+    if memories:
+        mem_lines = "\n".join(f"- {m['fact']}" for m in memories)
+        mem_block = f"\n\nLong-term user memories (remember these across reboots):\n{mem_lines}"
+
+    sys_prompt = (
+        f"Your name is {settings['name']}. {settings['prompt']} "
+        f"Current ESP32 speaker volume is {cur_vol}%. Default weather city is {cur_city}."
+        f"{mem_block}"
+    )
+    messages = [{"role": "system", "content": sys_prompt}]
     for h in history:
         messages.append({"role": h["role"], "content": h["content"]})
     messages.append({"role": "user", "content": user_text})
@@ -300,6 +473,22 @@ async def ask_llm(user_text: str, ws) -> str:
                 if ok:
                     return f"__MUSIC_STARTED__:{info}"
                 return f"Maaf kijiye, {query} ka audio stream nahi mil paya. {info}"
+            elif tc.function.name == "get_weather":
+                args = json.loads(tc.function.arguments)
+                city = (args.get("city") or "").strip() or settings.get("city", "Indore")
+                return await fetch_weather(city)
+            elif tc.function.name == "save_memory":
+                args = json.loads(tc.function.arguments)
+                fact = (args.get("fact") or "").strip()
+                add_memory(fact)
+                return f"Theek hai, maine yaad rakh liya hai: {fact}"
+            elif tc.function.name == "forget_memory":
+                args = json.loads(tc.function.arguments)
+                kw = (args.get("keyword") or "").strip()
+                cnt = forget_memory_matching(kw)
+                if cnt > 0:
+                    return f"Theek hai, {kw} se judi memory delete kar di hai."
+                return f"{kw} se judi koi memory nahi mili."
 
     content = msg.content
     if not content and hasattr(msg, "reasoning") and msg.reasoning:
@@ -499,12 +688,17 @@ async def esp32_ws(ws: WebSocket):
             active_esp32 = None
 
 # ---------------- WEB DASHBOARD & TEXT TEST API ----------------
+@app.get("/health")
+async def health_check():
+    return {"ok": True}
+
 @app.get("/api/state")
 async def api_state():
     return {
         "connected": active_esp32 is not None,
         "settings": get_settings(),
         "history": get_history(20),
+        "memories": get_memories(30),
         "rate_limit": rate_limit_info,
         "music": {
             "playing": music_state.get("playing", False),
@@ -554,6 +748,19 @@ async def api_save_settings(req: Request):
 async def api_clear():
     clear_history()
     return {"ok": True}
+
+@app.post("/api/memory")
+async def api_add_memory(req: Request):
+    body = await req.json()
+    fact = (body.get("fact") or "").strip()
+    if fact:
+        add_memory(fact)
+    return {"ok": True, "memories": get_memories(30)}
+
+@app.delete("/api/memory/{mem_id}")
+async def api_del_memory(mem_id: int):
+    delete_memory(mem_id)
+    return {"ok": True, "memories": get_memories(30)}
 
 @app.post("/api/led/{state}")
 async def api_led(state: str):
@@ -779,6 +986,7 @@ async def dashboard():
       <div class="nav-item active" onclick="showPage('chat',this)"><span class="nav-icon">💬</span><span class="nav-label">Chat</span></div>
       <div class="nav-item" onclick="showPage('settings',this)"><span class="nav-icon">⚙️</span><span class="nav-label">Settings</span></div>
       <div class="nav-item" onclick="showPage('history',this)"><span class="nav-icon">📜</span><span class="nav-label">History</span></div>
+      <div class="nav-item" onclick="showPage('memory',this)"><span class="nav-icon">🧠</span><span class="nav-label">Memory</span></div>
       <div class="nav-item" onclick="showPage('iot',this)"><span class="nav-icon">💡</span><span class="nav-label">IoT / LED</span></div>
       <div class="nav-item" onclick="showPage('music',this)"><span class="nav-icon">🎵</span><span class="nav-label">Music</span></div>
       <div class="nav-item" onclick="showPage('quota',this)"><span class="nav-icon">📊</span><span class="nav-label">API Quota</span></div>
@@ -824,6 +1032,10 @@ async def dashboard():
             <input class="form-input" id="name" placeholder="Jarvis">
           </div>
           <div class="form-group">
+            <label class="form-label">Default Weather City</label>
+            <input class="form-input" id="city" placeholder="Indore">
+          </div>
+          <div class="form-group">
             <label class="form-label">Personality / System Prompt</label>
             <textarea class="form-textarea" id="prompt" rows="5"></textarea>
           </div>
@@ -854,6 +1066,22 @@ async def dashboard():
             <button class="btn btn-red btn-sm" onclick="clearMem()">🗑 Clear All</button>
           </div>
           <div id="historyList"><div style="color:var(--dim);font-size:13px">No history yet.</div></div>
+        </div>
+      </div>
+
+      <!-- MEMORY -->
+      <div class="page" id="page-memory">
+        <div class="card">
+          <div class="card-title">Add Long-Term Memory</div>
+          <div class="input-row">
+            <input id="memInput" placeholder="e.g. Mera naam Jay hai / Mujhe chai pasand hai..." onkeydown="if(event.key==='Enter') addMem()">
+            <button class="btn btn-primary" onclick="addMem()">💾 Save</button>
+          </div>
+          <div style="margin-top:8px;font-size:11px;color:var(--dim)">ESP32 band/on hone ke baad bhi Jarvis ye baatein hamesha yaad rakhega.</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Saved Memories</div>
+          <div id="memoryList"><div style="color:var(--dim);font-size:13px">Koi long-term memory save nahi hai.</div></div>
         </div>
       </div>
 
@@ -971,7 +1199,7 @@ async def dashboard():
     document.getElementById('page-'+id).classList.add('active');
     document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
     if(navEl)navEl.classList.add('active');
-    const t={chat:'Chat',settings:'Settings',history:'History',iot:'IoT / LED',music:'Music & Radio',quota:'API Quota'};
+    const t={chat:'Chat',settings:'Settings',history:'History',memory:'Long-Term Memory',iot:'IoT / LED',music:'Music & Radio',quota:'API Quota'};
     document.getElementById('pageTitle').textContent=t[id]||id;
     if(id==='history')load();
   }
@@ -1031,8 +1259,19 @@ async def dashboard():
     load();
   }
   async function saveSettings(){
-    await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,prompt:document.getElementById('prompt').value,voice:document.getElementById('voice').value})});
+    await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,city:document.getElementById('city').value,prompt:document.getElementById('prompt').value,voice:document.getElementById('voice').value})});
     const m=document.getElementById('saveMsg');m.style.display='block';setTimeout(()=>m.style.display='none',2500);
+  }
+  async function addMem(){
+    const inp=document.getElementById('memInput');
+    const f=inp.value.trim();if(!f)return;
+    inp.value='';
+    await fetch('/api/memory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fact:f})});
+    load();
+  }
+  async function delMem(id){
+    await fetch('/api/memory/'+id,{method:'DELETE'});
+    load();
   }
   async function ledCtrl(s){await fetch('/api/led/'+s,{method:'POST'});}
   async function playMusic(presetQ,kind){
@@ -1069,6 +1308,7 @@ async def dashboard():
     if(es){es.textContent=conn?'🟢 Connected':'🔴 Disconnected';es.style.color=conn?'var(--green)':'var(--red)';}
     if(!window.loadedOnce){
       document.getElementById('name').value=r.settings.name;
+      if(document.getElementById('city'))document.getElementById('city').value=r.settings.city||'Indore';
       document.getElementById('prompt').value=r.settings.prompt;
       document.getElementById('voice').value=r.settings.voice;
       window.loadedOnce=true;
@@ -1079,6 +1319,12 @@ async def dashboard():
         document.getElementById('volSlider').value=v;
         document.getElementById('volVal').textContent=v+'%';
       }
+    }
+    const ml=document.getElementById('memoryList');
+    if(ml){
+      if(r.memories&&r.memories.length>0){
+        ml.innerHTML=r.memories.map(m=>`<div class="iot-row" style="padding:10px 14px;margin-bottom:8px"><div><div style="font-size:13px">${escH(m.fact)}</div><div style="font-size:10px;color:var(--dim);margin-top:2px">${m.created_at||''}</div></div><button class="btn btn-red btn-sm" onclick="delMem(${m.id})">🗑</button></div>`).join('');
+      }else{ml.innerHTML='<div style="color:var(--dim);font-size:13px">Koi long-term memory save nahi hai.</div>';}
     }
     const hl=document.getElementById('historyList');
     if(hl){
