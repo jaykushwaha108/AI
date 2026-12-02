@@ -545,7 +545,7 @@ async def resolve_audio_stream(query: str, kind: str = "auto") -> tuple[str | No
                     return (yt_title or "Audio Stream", yt_url, "yt-dlp")
             except Exception as e:
                 print("[MUSIC] URL yt-dlp error:", e)
-            return (None, "Ye link play nahi ho paya. Song ka naam likh kar try karo.", "")
+            return (None, "Could not play this link. Try entering the song name instead.", "")
         else:
             return (q_raw[:40], q_raw, "Direct URL")
 
@@ -604,17 +604,17 @@ async def resolve_audio_stream(query: str, kind: str = "auto") -> tuple[str | No
         except Exception as e:
             print("[MUSIC] Audius error:", e)
 
-    return (None, "Kisi bhi source pe stream nahi mila.", "")
+    return (None, "No audio stream found from any source.", "")
 
 async def trigger_http_music(ws: WebSocket | None, query: str, kind: str = "auto") -> tuple[bool, str]:
     global music_state
     if not query:
-        return (False, "Song ya radio ka naam batao.")
+        return (False, "Please enter a song or radio name.")
     title, stream_url, source = await resolve_audio_stream(query, kind)
     if not title or not stream_url:
         return (False, stream_url or "Stream not found")
     if ws is None or not hasattr(ws, "send_text"):
-        return (False, f"Found '{title}' ({source}), par ESP32 offline hai.")
+        return (False, f"Found '{title}' ({source}), but ESP32 is offline.")
     sid = music_state.get("session_id", 0) + 1
     music_state = {"playing": True, "title": title, "source": source, "url": stream_url, "session_id": sid}
     await ws.send_text(json.dumps({
@@ -710,14 +710,14 @@ async def api_state():
 @app.get("/api/limits")
 async def api_limits():
     """Return latest Groq rate limit info captured from last API call."""
-    return rate_limit_info or {"note": "Pehle ek message send karo, phir limit dikhegi."}
+    return rate_limit_info or {"note": "Send a message first to see rate limit info."}
 
 @app.post("/api/test-chat")
 async def api_test_chat(req: Request):
     body = await req.json()
     user_text = body.get("text", "").strip()
     if not user_text:
-        return {"error": "Kuch likho pehle!"}
+        return {"error": "Please enter a message first!"}
 
     iot_log = []
 
@@ -1009,7 +1009,7 @@ async def dashboard():
           <div class="chat-messages" id="chatBox">
             <div class="msg-row">
               <div class="msg-role assistant">Jarvis</div>
-              <div class="msg-bubble typing">Yahan Jarvis ka jawab aayega...</div>
+              <div class="msg-bubble typing">Jarvis's reply will appear here...</div>
             </div>
           </div>
           <div class="voice-bar">
@@ -1019,7 +1019,7 @@ async def dashboard():
             </label>
           </div>
           <div class="input-row">
-            <input id="testInput" placeholder="Jarvis se kuch bhi pucho..." onkeydown="if(event.key==='Enter') sendTest()">
+            <input id="testInput" placeholder="Ask Jarvis anything..." onkeydown="if(event.key==='Enter') sendTest()">
             <button class="btn btn-primary" onclick="sendTest()">Send ➤</button>
           </div>
         </div>
@@ -1076,14 +1076,14 @@ async def dashboard():
         <div class="card">
           <div class="card-title">Add Long-Term Memory</div>
           <div class="input-row">
-            <input id="memInput" placeholder="e.g. Mera naam Jay hai / Mujhe chai pasand hai..." onkeydown="if(event.key==='Enter') addMem()">
+            <input id="memInput" placeholder="e.g. My name is Jay / I like coffee..." onkeydown="if(event.key==='Enter') addMem()">
             <button class="btn btn-primary" onclick="addMem()">💾 Save</button>
           </div>
-          <div style="margin-top:8px;font-size:11px;color:var(--dim)">ESP32 band/on hone ke baad bhi Jarvis ye baatein hamesha yaad rakhega.</div>
+          <div style="margin-top:8px;font-size:11px;color:var(--dim)">Jarvis will remember these facts even after ESP32 is turned off and on.</div>
         </div>
         <div class="card">
           <div class="card-title">Saved Memories</div>
-          <div id="memoryList"><div style="color:var(--dim);font-size:13px">Koi long-term memory save nahi hai.</div></div>
+          <div id="memoryList"><div style="color:var(--dim);font-size:13px">No long-term memories saved yet.</div></div>
         </div>
       </div>
 
@@ -1122,10 +1122,10 @@ async def dashboard():
         <div class="card">
           <div class="card-title">Voice Command Examples</div>
           <div style="font-size:13px;color:var(--dim);line-height:2.2">
-            🎙 <b style="color:var(--text)">"Light on karo"</b> / <b style="color:var(--text)">"Batti bujha do"</b><br>
-            🎙 <b style="color:var(--text)">"Volume high karo"</b> / <b style="color:var(--text)">"Volume low karo"</b><br>
-            🎙 <b style="color:var(--text)">"Volume medium kar do"</b> / <b style="color:var(--text)">"Volume 40% karo"</b><br>
-            🎙 <b style="color:var(--text)">"Awaz thodi tez karo"</b> / <b style="color:var(--text)">"Speaker mute karo"</b>
+            🎙 <b style="color:var(--text)">"Turn on the light"</b> / <b style="color:var(--text)">"Turn off the light"</b><br>
+            🎙 <b style="color:var(--text)">"Set volume high"</b> / <b style="color:var(--text)">"Set volume low"</b><br>
+            🎙 <b style="color:var(--text)">"Set volume medium"</b> / <b style="color:var(--text)">"Set volume to 40%"</b><br>
+            🎙 <b style="color:var(--text)">"Increase volume"</b> / <b style="color:var(--text)">"Mute speaker"</b>
           </div>
         </div>
         <div class="card">
@@ -1150,7 +1150,7 @@ async def dashboard():
         <div class="card">
           <div class="card-title">Play Any Song or URL</div>
           <div class="input-row">
-            <input id="musicQuery" placeholder="Song naam likho (e.g. Kesariya, Tum Hi Ho) ya MP3 URL..." onkeydown="if(event.key==='Enter') playMusic()">
+            <input id="musicQuery" placeholder="Enter song name (e.g. Kesariya, Tum Hi Ho) or MP3 URL..." onkeydown="if(event.key==='Enter') playMusic()">
             <button class="btn btn-primary" onclick="playMusic()">▶ Play</button>
           </div>
           <div id="musicStatus" style="margin-top:10px;font-size:12px;color:var(--dim)"></div>
@@ -1326,7 +1326,7 @@ async def dashboard():
     if(ml){
       if(r.memories&&r.memories.length>0){
         ml.innerHTML=r.memories.map(m=>`<div class="iot-row" style="padding:10px 14px;margin-bottom:8px"><div><div style="font-size:13px">${escH(m.fact)}</div><div style="font-size:10px;color:var(--dim);margin-top:2px">${m.created_at||''}</div></div><button class="btn btn-red btn-sm" onclick="delMem(${m.id})">🗑</button></div>`).join('');
-      }else{ml.innerHTML='<div style="color:var(--dim);font-size:13px">Koi long-term memory save nahi hai.</div>';}
+      }else{ml.innerHTML='<div style="color:var(--dim);font-size:13px">No long-term memories saved yet.</div>';}
     }
     const hl=document.getElementById('historyList');
     if(hl){
