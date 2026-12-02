@@ -410,13 +410,22 @@ async def ask_llm(user_text: str, ws) -> str:
 
     cur_vol = settings.get("volume", "80")
     cur_city = settings.get("city", "Indore")
+    cur_voice = settings.get("voice", "hi-IN-SwaraNeural")
+    is_female = cur_voice in ("hi-IN-SwaraNeural", "en-IN-NeerjaNeural")
+    gender_rule = (
+        "GRAMMAR RULE: Your voice is FEMALE. Always speak as a female in Hindi/Hinglish "
+        "(use 'main kar dungi', 'bata rahi hoon', 'samajh gayi', 'kar sakti hoon'; NEVER use 'kar dunga' or 'raha hoon')."
+        if is_female else
+        "GRAMMAR RULE: Your voice is MALE. Always speak as a male in Hindi/Hinglish "
+        "(use 'main kar dunga', 'bata raha hoon', 'samajh gaya', 'kar sakta hoon'; NEVER use 'kar dungi' or 'rahi hoon')."
+    )
     mem_block = ""
     if memories:
         mem_lines = "\n".join(f"- {m['fact']}" for m in memories)
         mem_block = f"\n\nLong-term user memories (remember these across reboots):\n{mem_lines}"
 
     sys_prompt = (
-        f"Your name is {settings['name']}. {settings['prompt']} "
+        f"Your name is {settings['name']}. {settings['prompt']} {gender_rule} "
         f"Current ESP32 speaker volume is {cur_vol}%. Default weather city is {cur_city}."
         f"{mem_block}"
     )
