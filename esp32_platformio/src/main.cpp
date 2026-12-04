@@ -4,8 +4,8 @@
   ================================================================
    Pinout (Exact as requested):
      - LED                : GPIO 18
-     - OLED I2C SDA       : GPIO 4
-     - OLED I2C SCL       : GPIO 15
+     - OLED I2C SDA       : GPIO 21
+     - OLED I2C SCL       : GPIO 22
      - I2S Mic (INMP441)  :
          * SCK (BCLK)     : GPIO 26
          * WS  (LRCLK)    : GPIO 25
@@ -17,8 +17,8 @@
          * DIN            : GPIO 33
      - Push to Talk Button: GPIO 19 (External button -> GND, INPUT_PULLUP)
          * Hold to Speak
-     - WiFi Reset Button  : GPIO 0 (On-board BOOT button)
-         * Hold 7s to Reset WiFi config
+     - WiFi Reset Button  : GPIO 23 (External button -> GND, INPUT_PULLUP)
+         * Hold 5s to open WiFi Setup page
 
    Features:
      - 0.96" I2C OLED Display (SSD1306 128x64) Live Status
@@ -56,13 +56,12 @@ public:
 
 // ─────────────────── PIN DEFINITIONS ────────────────────────
 #define LED_PIN       18    // Status / AI-controlled LED
-#define BTN_PIN        0    // ESP32 On-board BOOT Button (Hold 7s = WiFi Setup)
+#define BTN_PIN       23    // External WiFi Setup Button (Default HIGH, Press to GND 5s = Open WiFi Setup)
 #define PTT_PIN       19    // External Push-to-Talk Button (Default HIGH, Press to GND = LOW)
 
-// OLED Display (I2C)
-// Note: GPIO 21 (SDA) and GPIO 22 (SCL) are recommended over GPIO 4 / GPIO 15 (strapping pin) once rewired.
-#define OLED_SDA       4
-#define OLED_SCL      15
+// OLED Display (I2C — standard safe hardware I2C pins)
+#define OLED_SDA      21
+#define OLED_SCL      22
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
 #define OLED_RESET    -1
@@ -89,7 +88,7 @@ public:
 #define AP_NAME        "Jarvis-Setup"
 #define AP_PASS        "12345678"
 #define SERVER_IP_MAX  64
-#define RESET_HOLD_MS  7000   // Hold BOOT button 7 seconds -> Open WiFi Setup AP
+#define RESET_HOLD_MS  5000   // Hold WiFi button (GPIO 23) 5 seconds -> Open WiFi Setup AP
 #define MAX_RECORD_MS 15000   // Max PTT recording duration (15 seconds safety cap)
 
 // ─────────────────── GLOBALS ────────────────────────────────
@@ -507,7 +506,7 @@ bool tryConnectSavedWiFi(const String& ssid, const String& pass, int maxAttempts
     char ssidLine[32], tryLine[32];
     snprintf(ssidLine, sizeof(ssidLine), "SSID: %.20s", ssid.c_str());
     snprintf(tryLine, sizeof(tryLine), "Try %d/%d...", attempt, maxAttempts);
-    updateOled("Connecting WiFi...", ssidLine, tryLine, "Hold BOOT 7s=Setup");
+    updateOled("Connecting WiFi...", ssidLine, tryLine, "Hold D23 5s = Setup");
     Serial.printf("[WiFi] Attempt %d/%d -> %s\n", attempt, maxAttempts, ssid.c_str());
 
     if (attempt > 1) {
@@ -521,7 +520,7 @@ bool tryConnectSavedWiFi(const String& ssid, const String& pass, int maxAttempts
       if (WiFi.status() == WL_CONNECTED) {
         return true;
       }
-      // Allow forcing portal anytime by holding BOOT for 7s during retries
+      // Allow forcing portal anytime by holding WiFi button (GPIO 23) for 5s during retries
       if (digitalRead(BTN_PIN) == LOW) {
         unsigned long holdStart = millis();
         while (digitalRead(BTN_PIN) == LOW) {
@@ -554,7 +553,7 @@ void setupWiFi() {
   String savedSsid, savedPass;
   loadWiFiCreds(savedSsid, savedPass);
 
-  // Require continuous 1.5s hold at boot to wipe WiFi (prevents accidental boot glitches)
+  // Require continuous 1.5s hold at power-on to wipe WiFi (prevents accidental glitches)
   pinMode(BTN_PIN, INPUT_PULLUP);
   pinMode(PTT_PIN, INPUT_PULLUP);
   if (digitalRead(BTN_PIN) == LOW) {
@@ -563,7 +562,7 @@ void setupWiFi() {
       delay(50);
     }
     if (millis() - bootHold >= 1500) {
-      Serial.println(F("[WiFi] BOOT held 1.5s at power-on -> Clearing saved WiFi!"));
+      Serial.println(F("[WiFi] GPIO 23 held 1.5s at power-on -> Clearing saved WiFi!"));
       updateOled("WiFi Reset!", "Clearing saved WiFi", "Starting Setup AP...");
       clearWiFiCreds();
       savedSsid = "";
@@ -924,11 +923,11 @@ void connectWS() {
 
   char statusLine[80];
   snprintf(statusLine, sizeof(statusLine), "%s:%d", serverIP, port);
-  updateOled(useSSL ? "Connecting WSS..." : "Connecting WS...", statusLine, "Please wait...", "Hold BOOT 7s=Setup");
+  updateOled(useSSL ? "Connecting WSS..." : "Connecting WS...", statusLine, "Please wait...", "Hold D23 5s = Setup");
 
   if (!ws->connect(serverIP, port, wsPath.c_str())) {
     Serial.println(F("[WS] Failed to connect. Will retry in 4s..."));
-    updateOled("WS Connect Failed", statusLine, "Retrying in 4s...", "Hold BOOT 7s=Setup");
+    updateOled("WS Connect Failed", statusLine, "Retrying in 4s...", "Hold D23 5s = Setup");
   }
 }
 
@@ -1055,7 +1054,7 @@ bool recordAndSend() {
 }
 
 // ════════════════════════════════════════════════════════════
-//  PTT (GPIO 19) & 7-SECOND BOOT BUTTON (GPIO 0) CHECK
+//  PTT (GPIO 19) & 5-SECOND WIFI SETUP BUTTON (GPIO 23) CHECK
 // ════════════════════════════════════════════════════════════
 void checkHoldForWiFiSetup() {
   // 1. External Push-to-Talk Button (GPIO 19: default HIGH, pressed to GND = LOW)
@@ -1071,7 +1070,7 @@ void checkHoldForWiFiSetup() {
     }
   }
 
-  // 2. On-board BOOT Button (GPIO 0): Long press 7s = Open WiFi Setup Portal
+  // 2. External WiFi Setup Button (GPIO 23: default HIGH, pressed to GND 5s = Open WiFi Setup)
   if (digitalRead(BTN_PIN) != LOW) return;
   delay(40); // Debounce
   if (digitalRead(BTN_PIN) != LOW) return;
@@ -1095,7 +1094,7 @@ void checkHoldForWiFiSetup() {
     delay(50);
   }
 
-  // Released early before 7 seconds
+  // Released early before 5 seconds
   updateOled("Setup Cancelled", "Resuming...", serverIP);
 }
 
@@ -1295,7 +1294,7 @@ void setup() {
   xTaskCreatePinnedToCore(audioPlaybackTask, "AudioPlay", 4096, NULL, 2, NULL, 1);
   connectWS();
 
-  Serial.println(F("[Ready] Hold PTT (GPIO 19) to talk | Hold BOOT 7s for WiFi Setup!"));
+  Serial.println(F("[Ready] Hold PTT (GPIO 19) to talk | Hold WiFi Btn (GPIO 23) 5s for WiFi Setup!"));
 }
 
 void loop() {
@@ -1313,7 +1312,7 @@ void loop() {
     updateOled("Status: Ready", "Hold PTT to talk", "Server: Connected", foot);
   }
 
-  // 1. Always check BOOT button FIRST (works even if WiFi/WS is offline!)
+  // 1. Always check PTT & WiFi Setup buttons FIRST (works even if WiFi/WS is offline!)
   checkHoldForWiFiSetup();
 
   // 2. Non-blocking WiFi reconnect every 8s if dropped
@@ -1321,7 +1320,7 @@ void loop() {
     if (millis() - lastWifiAttempt >= 8000 || lastWifiAttempt == 0) {
       lastWifiAttempt = millis();
       Serial.println(F("[WiFi] Disconnected! Reconnecting..."));
-      updateOled("WiFi Lost!", "Reconnecting...", "Hold BOOT 7s=Setup");
+      updateOled("WiFi Lost!", "Reconnecting...", "Hold D23 5s = Setup");
       String s, p;
       loadWiFiCreds(s, p);
       if (s.length() > 0) {

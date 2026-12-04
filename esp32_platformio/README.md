@@ -9,8 +9,8 @@ Yeh project VS Code + PlatformIO ke liye tayyar kiya gaya hai, jisme aapke ESP32
 | Component | Pin Name | ESP32 GPIO Pin | Hardware Notes |
 |---|---|---|---|
 | **LED** | `+ LED` | **GPIO 18** (`D18`) | Use a **220–330Ω series resistor** to GND |
-| **OLED Display (I2C)** | `SDA` | **GPIO 4** (`D4`) | *Note: GPIO 21 (SDA) / GPIO 22 (SCL) recommended if rewiring (GPIO 15 is a strapping pin)* |
-| | `SCL` | **GPIO 15** (`D15`) | 400 kHz I2C |
+| **OLED Display (I2C)** | `SDA` | **GPIO 21** (`D21`) | Safe hardware I2C SDA |
+| | `SCL` | **GPIO 22** (`D22`) | 400 kHz I2C SCL |
 | | `VCC` | `3.3V` | |
 | | `GND` | `GND` | |
 | **I2S Mic (INMP441)** | `SD` (Data Out) | **GPIO 32** (`D32`) | Add a **100nF bypass capacitor** across `VDD`–`GND` close to mic |
@@ -25,7 +25,7 @@ Yeh project VS Code + PlatformIO ke liye tayyar kiya gaya hai, jisme aapke ESP32
 | | `VIN` | `5V` | Dedicated 5V recommended for clean loud speaker output |
 | | `GND` | `GND` | |
 | **Push-to-Talk (PTT)** | External Button | **GPIO 19** (`D19`) → `GND` | `INPUT_PULLUP` (default `HIGH`, press = `LOW`). Hold to speak (max 15s), or press while music plays to stop |
-| **WiFi Reset** | On-board **BOOT** | **GPIO 0** | Hold **7 seconds** anytime (or **1.5s** at power-on) to open `Jarvis-Setup` hotspot |
+| **WiFi Reset** | External Button | **GPIO 23** (`D23`) → `GND` | `INPUT_PULLUP` (default `HIGH`, press to `GND` for **5 seconds** to open `Jarvis-Setup` hotspot) |
 
 ---
 
