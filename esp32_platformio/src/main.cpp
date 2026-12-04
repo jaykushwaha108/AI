@@ -60,6 +60,7 @@ public:
 #define PTT_PIN       19    // External Push-to-Talk Button (Default HIGH, Press to GND = LOW)
 
 // OLED Display (I2C)
+// Note: GPIO 21 (SDA) and GPIO 22 (SCL) are recommended over GPIO 4 / GPIO 15 (strapping pin) once rewired.
 #define OLED_SDA       4
 #define OLED_SCL      15
 #define SCREEN_WIDTH 128
@@ -89,6 +90,7 @@ public:
 #define AP_PASS        "12345678"
 #define SERVER_IP_MAX  64
 #define RESET_HOLD_MS  7000   // Hold BOOT button 7 seconds -> Open WiFi Setup AP
+#define MAX_RECORD_MS 15000   // Max PTT recording duration (15 seconds safety cap)
 
 // ─────────────────── GLOBALS ────────────────────────────────
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
@@ -99,6 +101,7 @@ bool wsConnected = false;
 bool oledFound = false;
 char serverIP[SERVER_IP_MAX] = "ai-wur3.onrender.com";
 char serverPort[8]           = "443";
+char serverToken[64]         = "";
 unsigned long lastWsAttempt   = 0;
 unsigned long lastWifiAttempt = 0;
 
@@ -110,6 +113,7 @@ volatile uint16_t volumeScale = 183;   // 0..256 fixed-point perceptual gain
 
 // Audio Jitter / Ring Buffer Globals (Dual-task safe)
 portMUX_TYPE ringMux = portMUX_INITIALIZER_UNLOCKED;
+SemaphoreHandle_t i2sSpkMutex = NULL;
 static uint8_t audioRing[AUDIO_RING_SIZE];
 volatile size_t ringHead = 0;
 volatile size_t ringTail = 0;
@@ -127,6 +131,15 @@ char musicPath[64]  = "/api/music/stream";
 // ════════════════════════════════════════════════════════════
 //  OLED DISPLAY HELPERS
 // ════════════════════════════════════════════════════════════
+void drawOledLine(int y, const char* text) {
+  if (!text || strlen(text) == 0) return;
+  char buf[22];
+  strncpy(buf, text, 21);
+  buf[21] = '\0';
+  display.setCursor(0, y);
+  display.print(buf);
+}
+
 void updateOled(const char* title, const char* line1 = "", const char* line2 = "", const char* line3 = "") {
   if (!oledFound) return;
   display.clearDisplay();
@@ -138,28 +151,18 @@ void updateOled(const char* title, const char* line1 = "", const char* line2 = "
   display.print(F("JARVIS AI SYSTEM"));
   display.drawLine(0, 12, 127, 12, SSD1306_WHITE);
 
-  // Content lines
-  display.setCursor(0, 18);
-  display.println(title);
-
-  if (line1 && strlen(line1) > 0) {
-    display.setCursor(0, 30);
-    display.println(line1);
-  }
-  if (line2 && strlen(line2) > 0) {
-    display.setCursor(0, 42);
-    display.println(line2);
-  }
-  if (line3 && strlen(line3) > 0) {
-    display.setCursor(0, 54);
-    display.println(line3);
-  }
+  // Content lines (clipped to 21 chars to prevent line overlap)
+  drawOledLine(18, title);
+  drawOledLine(30, line1);
+  drawOledLine(42, line2);
+  drawOledLine(54, line3);
 
   display.display();
 }
 
 void initOled() {
   Wire.begin(OLED_SDA, OLED_SCL);
+  Wire.setClock(400000);
   if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
     oledFound = true;
   } else if (display.begin(SSD1306_SWITCHCAPVCC, 0x3D)) {
@@ -168,6 +171,7 @@ void initOled() {
 
   if (oledFound) {
     display.clearDisplay();
+    display.setTextWrap(false);
     display.setTextSize(1);
     display.setTextColor(SSD1306_WHITE);
     updateOled("Booting...", "Initializing hardware", "Please wait...");
@@ -218,9 +222,26 @@ void normalizeServerConfig() {
 void saveServerConfig() {
   normalizeServerConfig();
   prefs.begin("jarvis", false);
-  prefs.putString("ip",   serverIP);
-  prefs.putString("port", serverPort);
+  prefs.putString("ip",    serverIP);
+  prefs.putString("port",  serverPort);
+  prefs.putString("token", serverToken);
   prefs.end();
+}
+
+String urlEncode(const char* str) {
+  String out;
+  if (!str) return out;
+  for (size_t i = 0; str[i] != '\0'; i++) {
+    char c = str[i];
+    if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += c;
+    } else {
+      char buf[4];
+      snprintf(buf, sizeof(buf), "%%%02X", (unsigned char)c);
+      out += buf;
+    }
+  }
+  return out;
 }
 
 void setSpeakerVolume(int pct, bool saveToPrefs = true) {
@@ -246,8 +267,9 @@ void loadSpeakerVolume() {
 
 void loadServerConfig() {
   prefs.begin("jarvis", true);
-  String ip   = prefs.getString("ip",   serverIP);
-  String port = prefs.getString("port", serverPort);
+  String ip    = prefs.getString("ip",    serverIP);
+  String port  = prefs.getString("port",  serverPort);
+  String token = prefs.getString("token", "");
   prefs.end();
   if (ip == "192.168.1.100" || ip.length() == 0) {
     ip = "ai-wur3.onrender.com";
@@ -255,6 +277,7 @@ void loadServerConfig() {
   }
   ip.toCharArray(serverIP, SERVER_IP_MAX);
   port.toCharArray(serverPort, 8);
+  token.toCharArray(serverToken, sizeof(serverToken));
   normalizeServerConfig();
 }
 
@@ -331,6 +354,7 @@ String buildSetupPage(const String& netListHtml, const String& statusBanner = ""
   page += F("<label>WiFi Password</label><input name='pass' type='password' placeholder='Enter WiFi password'>");
   page += F("<label>Server Host / IP</label><input name='host' value='"); page += htmlEscape(String(serverIP)); page += F("'>");
   page += F("<label>Server Port</label><input name='port' value='"); page += htmlEscape(String(serverPort)); page += F("'>");
+  page += F("<label>API Token (Optional)</label><input name='token' value='"); page += htmlEscape(String(serverToken)); page += F("' placeholder='Leave empty if auth disabled'>");
   page += F("<div class='row'><a class='btn ghost' href='/?scan=1'>Scan Again</a><button class='btn primary' type='submit'>Connect &amp; Save</button></div>");
   page += F("</form></div><script>function pick(s){document.getElementById('ssid').value=s;}</script></body></html>");
   return page;
@@ -346,7 +370,7 @@ String scanNetworksHtml() {
     String s = WiFi.SSID(i);
     if (s.length() == 0) continue;
     String esc = htmlEscape(s);
-    html += F("<div class='net' onclick=\"pick('"); html += esc; html += F("')\"><span>&#128246; "); html += esc; html += F("</span><span style='color:#888'>");
+    html += F("<div class='net' data-ssid='"); html += esc; html += F("' onclick='pick(this.dataset.ssid)'><span>&#128246; "); html += esc; html += F("</span><span style='color:#888'>");
     html += String(WiFi.RSSI(i)); html += F(" dBm</span></div>");
   }
   WiFi.scanDelete();
@@ -398,11 +422,13 @@ bool runSetupPortal(int timeoutSec = 0) {
   });
 
   portal.on("/save", HTTP_POST, [&]() {
-    String ssid = portal.arg("ssid");
-    String pass = portal.arg("pass");
-    String host = portal.arg("host");
-    String port = portal.arg("port");
+    String ssid  = portal.arg("ssid");
+    String pass  = portal.arg("pass");
+    String host  = portal.arg("host");
+    String port  = portal.arg("port");
+    String token = portal.arg("token");
     ssid.trim();
+    token.trim();
 
     if (ssid.length() == 0) {
       portal.send(200, "text/html", buildSetupPage(cachedNets, "Please enter a valid WiFi name (SSID)."));
@@ -411,6 +437,7 @@ bool runSetupPortal(int timeoutSec = 0) {
 
     if (host.length() > 0) host.toCharArray(serverIP, SERVER_IP_MAX);
     if (port.length() > 0) port.toCharArray(serverPort, 8);
+    token.toCharArray(serverToken, sizeof(serverToken));
     saveServerConfig();
 
     char ssidLine[32];
@@ -686,6 +713,12 @@ void pushAudioRing(const uint8_t* data, size_t len) {
   }
 }
 
+void safeZeroSpeakerDma() {
+  if (i2sSpkMutex) xSemaphoreTake(i2sSpkMutex, portMAX_DELAY);
+  i2s_zero_dma_buffer(I2S_SPK_PORT);
+  if (i2sSpkMutex) xSemaphoreGive(i2sSpkMutex);
+}
+
 void audioPlaybackTask(void* param) {
   static uint8_t txChunk[2048];
   for (;;) {
@@ -701,21 +734,30 @@ void audioPlaybackTask(void* param) {
     portENTER_CRITICAL(&ringMux);
     countSnap = ringCount;
     endedSnap = audioStreamEnded;
-    if (!playbackStarted && (countSnap >= PREBUFFER_BYTES || (endedSnap && countSnap > 0))) {
+    if (!playbackStarted && (countSnap >= PREBUFFER_BYTES || (endedSnap && countSnap >= 2))) {
       playbackStarted = true;
     }
     startedSnap = playbackStarted;
     portEXIT_CRITICAL(&ringMux);
 
     if (!startedSnap) {
-      vTaskDelay(pdMS_TO_TICKS(5));
+      if (endedSnap && countSnap < 2) {
+        // Stream ended with 0 or 1 trailing odd byte before prebuffer threshold
+        resetAudioRing();
+        state = IDLE;
+        digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
+        oledReadyPending = true;
+      } else {
+        vTaskDelay(pdMS_TO_TICKS(5));
+      }
       continue;
     }
 
-    if (countSnap == 0) {
+    if (countSnap < 2) {
       if (endedSnap) {
-        vTaskDelay(pdMS_TO_TICKS(280)); // Drain 256ms hardware DMA tail cleanly
-        i2s_zero_dma_buffer(I2S_SPK_PORT);
+        // Drain 256ms hardware DMA tail cleanly and discard any trailing 1 odd byte
+        vTaskDelay(pdMS_TO_TICKS(280));
+        safeZeroSpeakerDma();
         uint32_t drops = underrunCount;
         resetAudioRing();
         state = IDLE;
@@ -723,14 +765,15 @@ void audioPlaybackTask(void* param) {
         oledReadyPending = true;
         Serial.printf("[Audio] Playback complete. Underruns=%lu\n", (unsigned long)drops);
       } else {
-        underrunCount++;
+        // Wait for at least 2 bytes (1 full 16-bit PCM sample) to preserve alignment
+        if (countSnap == 0) underrunCount++;
         vTaskDelay(pdMS_TO_TICKS(4));
       }
       continue;
     }
 
     size_t toCopy = (countSnap > sizeof(txChunk)) ? sizeof(txChunk) : countSnap;
-    if (toCopy >= 2) toCopy &= ~((size_t)1); // Keep 16-bit PCM sample alignment
+    toCopy &= ~((size_t)1); // Strictly even bytes for 16-bit PCM alignment
     portENTER_CRITICAL(&ringMux);
     size_t firstPart = AUDIO_RING_SIZE - ringTail;
     if (firstPart > toCopy) firstPart = toCopy;
@@ -755,7 +798,9 @@ void audioPlaybackTask(void* param) {
     }
 
     size_t written = 0;
+    if (i2sSpkMutex) xSemaphoreTake(i2sSpkMutex, portMAX_DELAY);
     i2s_write(I2S_SPK_PORT, txChunk, toCopy, &written, portMAX_DELAY);
+    if (i2sSpkMutex) xSemaphoreGive(i2sSpkMutex);
   }
 }
 
@@ -770,7 +815,7 @@ void onWsMessage(WebsocketsMessage msg) {
     return;
   }
 
-  StaticJsonDocument<384> doc;
+  StaticJsonDocument<768> doc;
   if (deserializeJson(doc, msg.data()) != DeserializationError::Ok) return;
   const char* type = doc["type"] | "";
 
@@ -783,14 +828,22 @@ void onWsMessage(WebsocketsMessage msg) {
     } else if (strcmp(txt, "Ready") == 0) {
       state = IDLE;
       digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
-      updateOled("Status: Ready", "Hold BOOT to talk", "Server: Connected", aiLedState ? "LED: ON" : "LED: OFF");
+      updateOled("Status: Ready", "Hold PTT to talk", "Server: Connected", aiLedState ? "LED: ON" : "LED: OFF");
+    } else {
+      // Handle "Error!" or any unexpected status so device never stays stuck in WAITING
+      state = IDLE;
+      digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
+      char foot[32];
+      snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
+      updateOled("Server Notice", txt, "Hold PTT to talk", foot);
     }
   } else if (strcmp(type, "audio_start") == 0) {
     const char* textSnippet = doc["text"] | "";
     Serial.printf("[Jarvis Speaking] %s...\n", textSnippet);
     oledReadyPending = false;
+    state = IDLE;
     resetAudioRing();
-    i2s_zero_dma_buffer(I2S_SPK_PORT);
+    safeZeroSpeakerDma();
     state = PLAYING;
     updateOled("Speaking...", textSnippet, "Buffering audio...", aiLedState ? "LED: ON" : "LED: OFF");
   } else if (strcmp(type, "audio_end") == 0) {
@@ -836,12 +889,12 @@ void onWsEvent(WebsocketsEvent event, String data) {
     Serial.println(F("[WS] Connected to Jarvis Server!"));
     char foot[32];
     snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
-    updateOled("Server Connected!", "Status: Ready", "Hold BOOT to talk", foot);
+    updateOled("Server Connected!", "Status: Ready", "Hold PTT to talk", foot);
   } else if (event == WebsocketsEvent::ConnectionClosed) {
     wsConnected = false;
     state = IDLE;
     resetAudioRing();
-    i2s_zero_dma_buffer(I2S_SPK_PORT);
+    safeZeroSpeakerDma();
     Serial.println(F("[WS] Connection lost."));
     updateOled("Server Offline", "Retrying connection...", serverIP, "Status: Reconnecting");
   } else if (event == WebsocketsEvent::GotPing) {
@@ -854,6 +907,11 @@ void connectWS() {
   normalizeServerConfig();
   int port = atoi(serverPort);
   bool useSSL = (port == 443);
+
+  String wsPath = "/ws";
+  if (strlen(serverToken) > 0) {
+    wsPath += "?token=" + urlEncode(serverToken);
+  }
 
   Serial.printf("[WS] Connecting (%s) to %s:%d/ws...\n", useSSL ? "wss" : "ws", serverIP, port);
 
@@ -868,7 +926,7 @@ void connectWS() {
   snprintf(statusLine, sizeof(statusLine), "%s:%d", serverIP, port);
   updateOled(useSSL ? "Connecting WSS..." : "Connecting WS...", statusLine, "Please wait...", "Hold BOOT 7s=Setup");
 
-  if (!ws->connect(serverIP, port, "/ws")) {
+  if (!ws->connect(serverIP, port, wsPath.c_str())) {
     Serial.println(F("[WS] Failed to connect. Will retry in 4s..."));
     updateOled("WS Connect Failed", statusLine, "Retrying in 4s...", "Hold BOOT 7s=Setup");
   }
@@ -902,11 +960,24 @@ bool recordAndSend() {
   bool dcInit = false;
   int32_t sessionMaxPeak = 0;
   int chunkCount = 0;
+  unsigned long recStart = millis();
 
   while (digitalRead(PTT_PIN) == LOW) {
+    if (millis() - recStart >= MAX_RECORD_MS) {
+      Serial.println(F("[MIC] Max recording duration reached (15s). Sending..."));
+      break;
+    }
+    if (!wsConnected || WiFi.status() != WL_CONNECTED) {
+      Serial.println(F("[MIC] Connection lost mid-recording. Aborting."));
+      break;
+    }
 
     bytesRead = 0;
-    i2s_read(I2S_MIC_PORT, rawBuf, sizeof(rawBuf), &bytesRead, portMAX_DELAY);
+    i2s_read(I2S_MIC_PORT, rawBuf, sizeof(rawBuf), &bytesRead, pdMS_TO_TICKS(200));
+    if (bytesRead == 0) {
+      if (ws) ws->poll();
+      continue;
+    }
     int frames = bytesRead / 8; // Stereo 32-bit = 8 bytes per frame
     if (frames <= 0) continue;
 
@@ -960,10 +1031,17 @@ bool recordAndSend() {
     ws->poll();
   }
 
-  ws->send("{\"type\":\"end_audio\"}");
+  if (wsConnected && ws) {
+    ws->send("{\"type\":\"end_audio\"}");
+  }
   digitalWrite(LED_PIN, aiLedState ? HIGH : LOW);
 
   Serial.printf("[MIC] Done (%d chunks, maxPeak=%ld)\n", chunkCount, (long)sessionMaxPeak);
+  if (!wsConnected || WiFi.status() != WL_CONNECTED) {
+    state = IDLE;
+    updateOled("Disconnected!", "Lost connection", "Reconnecting...");
+    return true;
+  }
   if (sessionMaxPeak < 80) {
     state = IDLE;
     Serial.println(F("[MIC] WARNING: Zero/silent mic signal! Check SD=32 SCK=26 WS=25 VDD=3.3V"));
@@ -1052,7 +1130,12 @@ void runHttpMusicStream() {
     return;
   }
 
-  client->print(String("GET ") + musicPath + " HTTP/1.1\r\n" +
+  String reqPath = String(musicPath);
+  if (strlen(serverToken) > 0 && reqPath.indexOf("token=") == -1) {
+    reqPath += (reqPath.indexOf('?') >= 0 ? "&token=" : "?token=") + urlEncode(serverToken);
+  }
+
+  client->print(String("GET ") + reqPath + " HTTP/1.1\r\n" +
                 "Host: " + serverIP + "\r\n" +
                 "User-Agent: JarvisESP32/2.0\r\n" +
                 "Connection: close\r\n\r\n");
@@ -1086,8 +1169,9 @@ void runHttpMusicStream() {
   }
 
   Serial.printf("[MUSIC] Streaming (HTTP %d, chunked=%d)\n", httpStatus, (int)isChunked);
+  state = IDLE;
   resetAudioRing();
-  i2s_zero_dma_buffer(I2S_SPK_PORT);
+  safeZeroSpeakerDma();
   state = PLAYING;
   updateOled("Playing Music", musicTitle, "Press PTT to Stop", aiLedState ? "LED: ON" : "LED: OFF");
 
@@ -1117,67 +1201,65 @@ void runHttpMusicStream() {
     }
     lastDataMs = millis();
 
-    if (isChunked) {
-      if (chunkRemaining == 0) {
-        String szLine = client->readStringUntil('\n');
-        szLine.trim();
-        if (szLine.length() == 0) continue;
-        chunkRemaining = (size_t)strtoul(szLine.c_str(), NULL, 16);
-        if (chunkRemaining == 0) break; // End of chunked stream
+    if (isChunked && chunkRemaining == 0) {
+      String szLine = client->readStringUntil('\n');
+      int semi = szLine.indexOf(';');
+      if (semi >= 0) szLine = szLine.substring(0, semi); // Strip optional chunk extensions
+      szLine.trim();
+      if (szLine.length() == 0) continue;
+      chunkRemaining = (size_t)strtoul(szLine.c_str(), NULL, 16);
+      if (chunkRemaining == 0) break; // End of chunked stream
+      avail = client->available();    // Refresh available bytes after consuming chunk header
+      if (avail <= 0) {
+        delay(1);
+        continue;
       }
-      size_t toRead = min((size_t)avail, min(chunkRemaining, sizeof(httpBuf) - (hasOddByte ? 1 : 0)));
-      if (toRead == 0) { delay(1); continue; }
-      size_t offset = hasOddByte ? 1 : 0;
-      if (hasOddByte) { httpBuf[0] = oddByte; hasOddByte = false; }
-      int got = client->read(httpBuf + offset, toRead);
-      if (got > 0) {
-        chunkRemaining -= got;
-        size_t total = offset + got;
-        if (total & 1) {
-          oddByte = httpBuf[total - 1];
-          hasOddByte = true;
-          total--;
-        }
-        if (total > 0) pushAudioRing(httpBuf, total);
+    }
+
+    size_t maxCap = sizeof(httpBuf) - (hasOddByte ? 1 : 0);
+    size_t toRead = min((size_t)avail, isChunked ? min(chunkRemaining, maxCap) : maxCap);
+    if (toRead == 0) { delay(1); continue; }
+    size_t offset = hasOddByte ? 1 : 0;
+    if (hasOddByte) { httpBuf[0] = oddByte; hasOddByte = false; }
+    int got = client->read(httpBuf + offset, toRead);
+    if (got > 0) {
+      if (isChunked) chunkRemaining -= got;
+      size_t total = offset + got;
+      if (total & 1) {
+        oddByte = httpBuf[total - 1];
+        hasOddByte = true;
+        total--;
       }
-    } else {
-      size_t toRead = min((size_t)avail, sizeof(httpBuf) - (hasOddByte ? 1 : 0));
-      size_t offset = hasOddByte ? 1 : 0;
-      if (hasOddByte) { httpBuf[0] = oddByte; hasOddByte = false; }
-      int got = client->read(httpBuf + offset, toRead);
-      if (got > 0) {
-        size_t total = offset + got;
-        if (total & 1) {
-          oddByte = httpBuf[total - 1];
-          hasOddByte = true;
-          total--;
-        }
-        if (total > 0) pushAudioRing(httpBuf, total);
-      }
+      if (total > 0) pushAudioRing(httpBuf, total);
     }
   }
 
   client->stop();
   if (userStopped) {
-    resetAudioRing();
-    i2s_zero_dma_buffer(I2S_SPK_PORT);
     state = IDLE;
+    resetAudioRing();
+    safeZeroSpeakerDma();
     while (digitalRead(PTT_PIN) == LOW) delay(20);
   } else {
     // Natural end of song: let remaining ring buffer drain cleanly
     portENTER_CRITICAL(&ringMux);
     audioStreamEnded = true;
-    if (!playbackStarted && ringCount > 0) playbackStarted = true;
+    if (!playbackStarted && ringCount >= 2) playbackStarted = true;
     portEXIT_CRITICAL(&ringMux);
     unsigned long drainWait = millis();
     while (state == PLAYING && millis() - drainWait < 3000) {
       if (digitalRead(PTT_PIN) == LOW) {
-        resetAudioRing();
-        i2s_zero_dma_buffer(I2S_SPK_PORT);
         state = IDLE;
+        resetAudioRing();
+        safeZeroSpeakerDma();
         break;
       }
       delay(20);
+    }
+    if (state == PLAYING) {
+      state = IDLE;
+      resetAudioRing();
+      safeZeroSpeakerDma();
     }
   }
 
@@ -1209,6 +1291,7 @@ void setup() {
   loadSpeakerVolume();
   setupMic();
   setupSpeaker();
+  i2sSpkMutex = xSemaphoreCreateMutex();
   xTaskCreatePinnedToCore(audioPlaybackTask, "AudioPlay", 4096, NULL, 2, NULL, 1);
   connectWS();
 
@@ -1227,7 +1310,7 @@ void loop() {
     oledReadyPending = false;
     char foot[32];
     snprintf(foot, sizeof(foot), "LED:%s | Vol:%d%%", aiLedState ? "ON" : "OFF", (int)speakerVolume);
-    updateOled("Status: Ready", "Hold BOOT to talk", "Server: Connected", foot);
+    updateOled("Status: Ready", "Hold PTT to talk", "Server: Connected", foot);
   }
 
   // 1. Always check BOOT button FIRST (works even if WiFi/WS is offline!)
