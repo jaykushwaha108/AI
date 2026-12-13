@@ -133,6 +133,24 @@ def _mongo_next_seq(name: str) -> int:
     return int(doc["seq"])
 
 
+def _escape_mongo_uri(uri: str) -> str:
+    m = re.match(r"^(mongodb(?:\+srv)?://)([^/]+)(.*)$", uri.strip())
+    if not m:
+        return uri
+    scheme, authority, rest = m.groups()
+    if "@" not in authority:
+        return uri
+    userinfo, host = authority.rsplit("@", 1)
+    if ":" not in userinfo:
+        return uri
+    user, pwd = userinfo.split(":", 1)
+    if not re.search(r"%[0-9A-Fa-f]{2}", user):
+        user = urllib.parse.quote_plus(user)
+    if not re.search(r"%[0-9A-Fa-f]{2}", pwd):
+        pwd = urllib.parse.quote_plus(pwd)
+    return f"{scheme}{user}:{pwd}@{host}{rest}"
+
+
 def init_db():
     global db_backend, mongo_client, mongo_db
     with closing(sqlite3.connect(DB_PATH)) as conn:
@@ -164,8 +182,9 @@ def init_db():
     if MONGODB_URI:
         try:
             from pymongo import MongoClient
+            safe_uri = _escape_mongo_uri(MONGODB_URI)
             client = MongoClient(
-                MONGODB_URI,
+                safe_uri,
                 serverSelectionTimeoutMS=5000,
                 connectTimeoutMS=5000,
                 socketTimeoutMS=5000,
@@ -1146,6 +1165,11 @@ async def api_speak(text: str):
         media_type="audio/mpeg",
         headers={"Content-Disposition": "inline"}
     )
+
+
+@app.head("/")
+async def dashboard_head():
+    return HTMLResponse("", status_code=200)
 
 
 @app.get("/", response_class=HTMLResponse)
