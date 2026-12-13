@@ -3,7 +3,7 @@ from __future__ import annotations
 import array
 import asyncio
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import hmac
 import io
 import ipaddress
@@ -31,8 +31,11 @@ load_dotenv()
 # ---------------- CONFIG ----------------
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assistant.db")
+MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
+MONGODB_DB = os.getenv("MONGODB_DB", "jarvis_db").strip() or "jarvis_db"
 API_TOKEN = os.getenv("API_TOKEN", "").strip()
 MAX_AUDIO_BUFFER_BYTES = 640 * 1024  # ~20s of 16kHz 16-bit mono PCM
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
 app = FastAPI(title="Jarvis AI Server")
 groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
@@ -100,8 +103,38 @@ def clean_for_tts(text: str) -> str:
     return text.strip()
 
 
-# ---------------- DATABASE SETUP ----------------
+# ---------------- DATABASE SETUP (MongoDB Atlas + SQLite Fallback) ----------------
+DEFAULT_SETTINGS = {
+    "name": "Jarvis",
+    "prompt": "Tum ek ultra-smart, friendly aur natural human-like AI companion ho, bilkul ChatGPT aur Gemini ki tarah. Baat karne ka andaaz natural, casual aur empathetic hona chahiye (Hindi/Hinglish). Current facts: Current year 2026 hai. India me 28 states aur 8 UTs hain. Madhya Pradesh ke Chief Minister Dr. Mohan Yadav hain. PM Narendra Modi hain. Agar user tumhe correct kare ya bole galat answer hai to bina behes kiye vinamrata se samjho aur update do. Response short, clear aur natural 1-3 sentences me do.",
+    "voice": "hi-IN-SwaraNeural",
+    "model": "openai/gpt-oss-120b",
+    "volume": "80",
+    "city": "Indore",
+}
+
+db_backend = "sqlite"
+mongo_client = None
+mongo_db = None
+
+
+def _now_ist() -> datetime:
+    return datetime.now(IST_TZ)
+
+
+def _mongo_next_seq(name: str) -> int:
+    from pymongo import ReturnDocument
+    doc = mongo_db["counters"].find_one_and_update(
+        {"_id": name},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return int(doc["seq"])
+
+
 def init_db():
+    global db_backend, mongo_client, mongo_db
     with closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             conn.execute("""
@@ -125,19 +158,46 @@ def init_db():
                     created_at TEXT
                 )
             """)
-            defaults = {
-                "name": "Jarvis",
-                "prompt": "Tum ek ultra-smart, friendly aur natural human-like AI companion ho, bilkul ChatGPT aur Gemini ki tarah. Baat karne ka andaaz natural, casual aur empathetic hona chahiye (Hindi/Hinglish). Current facts: Current year 2026 hai. India me 28 states aur 8 UTs hain. Madhya Pradesh ke Chief Minister Dr. Mohan Yadav hain. PM Narendra Modi hain. Agar user tumhe correct kare ya bole galat answer hai to bina behes kiye vinamrata se samjho aur update do. Response short, clear aur natural 1-3 sentences me do.",
-                "voice": "hi-IN-SwaraNeural",
-                "model": "openai/gpt-oss-120b",
-                "volume": "80",
-                "city": "Indore"
-            }
-            for k, v in defaults.items():
+            for k, v in DEFAULT_SETTINGS.items():
                 conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
+
+    if MONGODB_URI:
+        try:
+            from pymongo import MongoClient
+            client = MongoClient(
+                MONGODB_URI,
+                serverSelectionTimeoutMS=5000,
+                connectTimeoutMS=5000,
+                socketTimeoutMS=5000,
+            )
+            client.admin.command("ping")
+            mongo_client = client
+            mongo_db = client[MONGODB_DB]
+            for k, v in DEFAULT_SETTINGS.items():
+                mongo_db["settings"].update_one(
+                    {"_id": k}, {"$setOnInsert": {"value": v}}, upsert=True
+                )
+            mongo_db["messages"].create_index("seq")
+            mongo_db["memories"].create_index("id", unique=True)
+            mongo_db["memories"].create_index("fact", unique=True)
+            db_backend = "mongodb"
+            print(f"[DB] Connected to MongoDB Atlas ({MONGODB_DB})")
+        except Exception as e:
+            mongo_client = None
+            mongo_db = None
+            db_backend = "sqlite"
+            print(f"[DB] MongoDB connection failed ({e}), falling back to SQLite.")
+    else:
+        print("[DB] MONGODB_URI not set, using local SQLite (ephemeral on Render).")
 
 
 def get_settings() -> dict:
+    if db_backend == "mongodb" and mongo_db is not None:
+        rows = list(mongo_db["settings"].find({}))
+        out = dict(DEFAULT_SETTINGS)
+        for doc in rows:
+            out[str(doc["_id"])] = str(doc.get("value", ""))
+        return out
     with closing(sqlite3.connect(DB_PATH)) as conn:
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
     return dict(rows)
@@ -145,6 +205,13 @@ def get_settings() -> dict:
 
 def save_settings(data: dict):
     allowed = {"name", "prompt", "voice", "model", "volume", "city"}
+    if db_backend == "mongodb" and mongo_db is not None:
+        for k, v in data.items():
+            if k in allowed:
+                mongo_db["settings"].update_one(
+                    {"_id": k}, {"$set": {"value": str(v)}}, upsert=True
+                )
+        return
     with closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             for k, v in data.items():
@@ -153,15 +220,31 @@ def save_settings(data: dict):
 
 
 def add_message(role: str, content: str):
+    now = _now_ist()
+    ts = now.strftime("%d-%m %H:%M:%S")
+    if db_backend == "mongodb" and mongo_db is not None:
+        seq = _mongo_next_seq("messages")
+        mongo_db["messages"].insert_one({
+            "seq": seq,
+            "role": role,
+            "content": content,
+            "timestamp": ts,
+            "created_at": now.isoformat(),
+        })
+        return
     with closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             conn.execute(
                 "INSERT INTO messages (role, content, timestamp) VALUES (?, ?, ?)",
-                (role, content, datetime.now().strftime("%H:%M:%S"))
+                (role, content, ts)
             )
 
 
 def get_history(limit: int = 12) -> list[dict]:
+    if db_backend == "mongodb" and mongo_db is not None:
+        rows = list(mongo_db["messages"].find({}, {"_id": 0, "role": 1, "content": 1, "timestamp": 1}).sort("seq", -1).limit(limit))
+        rows.reverse()
+        return [{"role": r.get("role", ""), "content": r.get("content", ""), "timestamp": r.get("timestamp", "")} for r in rows]
     with closing(sqlite3.connect(DB_PATH)) as conn:
         rows = conn.execute(
             "SELECT role, content, timestamp FROM messages ORDER BY id DESC LIMIT ?", (limit,)
@@ -170,6 +253,9 @@ def get_history(limit: int = 12) -> list[dict]:
 
 
 def clear_history():
+    if db_backend == "mongodb" and mongo_db is not None:
+        mongo_db["messages"].delete_many({})
+        return
     with closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             conn.execute("DELETE FROM messages")
@@ -179,15 +265,27 @@ def add_memory(fact: str):
     fact = fact.strip()
     if not fact:
         return
+    ts = _now_ist().strftime("%d-%m-%Y %H:%M")
+    if db_backend == "mongodb" and mongo_db is not None:
+        existing = mongo_db["memories"].find_one({"fact": fact})
+        if existing:
+            mongo_db["memories"].update_one({"_id": existing["_id"]}, {"$set": {"created_at": ts}})
+        else:
+            mem_id = _mongo_next_seq("memories")
+            mongo_db["memories"].insert_one({"id": mem_id, "fact": fact, "created_at": ts})
+        return
     with closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             conn.execute(
                 "INSERT OR REPLACE INTO memories (fact, created_at) VALUES (?, ?)",
-                (fact, datetime.now().strftime("%d-%m-%Y %H:%M"))
+                (fact, ts)
             )
 
 
 def get_memories(limit: int = 30) -> list[dict]:
+    if db_backend == "mongodb" and mongo_db is not None:
+        rows = list(mongo_db["memories"].find({}, {"_id": 0, "id": 1, "fact": 1, "created_at": 1}).sort("id", -1).limit(limit))
+        return [{"id": int(r.get("id", 0)), "fact": r.get("fact", ""), "created_at": r.get("created_at", "")} for r in rows]
     with closing(sqlite3.connect(DB_PATH)) as conn:
         rows = conn.execute(
             "SELECT id, fact, created_at FROM memories ORDER BY id DESC LIMIT ?", (limit,)
@@ -196,6 +294,9 @@ def get_memories(limit: int = 30) -> list[dict]:
 
 
 def delete_memory(mem_id: int):
+    if db_backend == "mongodb" and mongo_db is not None:
+        mongo_db["memories"].delete_one({"id": int(mem_id)})
+        return
     with closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
@@ -205,6 +306,9 @@ def forget_memory_matching(keyword: str) -> int:
     kw = keyword.strip().lower()
     if not kw:
         return 0
+    if db_backend == "mongodb" and mongo_db is not None:
+        res = mongo_db["memories"].delete_many({"fact": {"$regex": re.escape(kw), "$options": "i"}})
+        return int(res.deleted_count)
     with closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             cur = conn.execute("DELETE FROM memories WHERE LOWER(fact) LIKE ?", (f"%{kw}%",))
@@ -402,7 +506,11 @@ WMO_WEATHER_MAP = {
 
 
 async def fetch_weather(city: str) -> str:
-    city = (city or "").strip() or get_settings().get("city", "Indore")
+    if not (city or "").strip():
+        s = await asyncio.to_thread(get_settings)
+        city = s.get("city", "Indore")
+    else:
+        city = city.strip()
     timeout = aiohttp.ClientTimeout(total=8)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -450,9 +558,11 @@ async def fetch_weather(city: str) -> str:
 
 async def ask_llm(user_text: str, ws) -> str:
     global rate_limit_info
-    settings = get_settings()
-    history = get_history(limit=10)
-    memories = get_memories(limit=20)
+    settings, history, memories = await asyncio.gather(
+        asyncio.to_thread(get_settings),
+        asyncio.to_thread(get_history, 10),
+        asyncio.to_thread(get_memories, 20),
+    )
 
     cur_vol = settings.get("volume", "80")
     cur_city = settings.get("city", "Indore")
@@ -531,7 +641,7 @@ async def ask_llm(user_text: str, ws) -> str:
                     level = max(0, min(100, int(args.get("level", 80))))
                 except (TypeError, ValueError):
                     level = 80
-                save_settings({"volume": str(level)})
+                await asyncio.to_thread(save_settings, {"volume": str(level)})
                 await safe_ws_send_text(ws, {"type": "iot", "action": "volume", "level": level})
                 if level == 0:
                     tool_replies.append("Speaker mute kar diya hai.")
@@ -552,11 +662,11 @@ async def ask_llm(user_text: str, ws) -> str:
             elif fname == "save_memory":
                 fact = str(args.get("fact") or "").strip()
                 if fact:
-                    add_memory(fact)
+                    await asyncio.to_thread(add_memory, fact)
                     tool_replies.append(f"Theek hai, maine yaad rakh liya hai: {fact}")
             elif fname == "forget_memory":
                 kw = str(args.get("keyword") or "").strip()
-                cnt = forget_memory_matching(kw)
+                cnt = await asyncio.to_thread(forget_memory_matching, kw)
                 if cnt > 0:
                     tool_replies.append(f"Theek hai, {kw} se judi memory delete kar di hai.")
                 else:
@@ -761,7 +871,8 @@ async def esp32_ws(ws: WebSocket):
     await ws.accept()
     active_esp32 = ws
     print("[ESP32] Connected!")
-    saved_vol = int(get_settings().get("volume", "80"))
+    saved_settings = await asyncio.to_thread(get_settings)
+    saved_vol = int(saved_settings.get("volume", "80"))
     await safe_ws_send_text(ws, {"type": "iot", "action": "volume", "level": saved_vol})
     audio_buffer = bytearray()
 
@@ -798,14 +909,14 @@ async def esp32_ws(ws: WebSocket):
                             continue
 
                         reply = await ask_llm(user_text, ws)
-                        add_message("user", user_text)
+                        await asyncio.to_thread(add_message, "user", user_text)
                         if reply.startswith("__MUSIC_STARTED__:"):
                             music_title = reply.split(":", 1)[1]
-                            add_message("assistant", f"Playing: {music_title}")
+                            await asyncio.to_thread(add_message, "assistant", f"Playing: {music_title}")
                             continue
-                        add_message("assistant", reply)
+                        await asyncio.to_thread(add_message, "assistant", reply)
 
-                        settings = get_settings()
+                        settings = await asyncio.to_thread(get_settings)
                         pcm_audio = await text_to_pcm(reply, settings["voice"])
 
                         if not await safe_ws_send_text(ws, {"type": "audio_start", "text": reply[:40]}):
@@ -828,16 +939,22 @@ async def esp32_ws(ws: WebSocket):
 # ---------------- WEB DASHBOARD & TEXT TEST API ----------------
 @app.get("/health")
 async def health_check():
-    return {"ok": True}
+    return {"ok": True, "db": db_backend}
 
 
 @app.get("/api/state")
 async def api_state():
+    settings, history, memories = await asyncio.gather(
+        asyncio.to_thread(get_settings),
+        asyncio.to_thread(get_history, 50),
+        asyncio.to_thread(get_memories, 30),
+    )
     return {
         "connected": active_esp32 is not None,
-        "settings": get_settings(),
-        "history": get_history(20),
-        "memories": get_memories(30),
+        "db_backend": db_backend,
+        "settings": settings,
+        "history": history,
+        "memories": memories,
         "rate_limit": rate_limit_info,
         "music": {
             "playing": music_state.get("playing", False),
@@ -879,10 +996,10 @@ async def api_test_chat(req: Request):
     try:
         ws_target = TeeWS(active_esp32)
         reply = await ask_llm(user_text, ws_target)
-        add_message("user", user_text)
+        await asyncio.to_thread(add_message, "user", user_text)
         if reply.startswith("__MUSIC_STARTED__:"):
             reply = "Playing: " + reply.split(":", 1)[1]
-        add_message("assistant", reply)
+        await asyncio.to_thread(add_message, "assistant", reply)
         return {"reply": reply, "iot": iot_log}
     except Exception as e:
         print("[TEST ERROR]:", e)
@@ -892,13 +1009,13 @@ async def api_test_chat(req: Request):
 @app.post("/api/settings")
 async def api_save_settings(req: Request):
     body = await req.json()
-    save_settings(body)
+    await asyncio.to_thread(save_settings, body)
     return {"ok": True}
 
 
 @app.post("/api/clear")
 async def api_clear():
-    clear_history()
+    await asyncio.to_thread(clear_history)
     return {"ok": True}
 
 
@@ -907,14 +1024,16 @@ async def api_add_memory(req: Request):
     body = await req.json()
     fact = (body.get("fact") or "").strip()
     if fact:
-        add_memory(fact)
-    return {"ok": True, "memories": get_memories(30)}
+        await asyncio.to_thread(add_memory, fact)
+    mems = await asyncio.to_thread(get_memories, 30)
+    return {"ok": True, "memories": mems}
 
 
 @app.delete("/api/memory/{mem_id}")
 async def api_del_memory(mem_id: int):
-    delete_memory(mem_id)
-    return {"ok": True, "memories": get_memories(30)}
+    await asyncio.to_thread(delete_memory, mem_id)
+    mems = await asyncio.to_thread(get_memories, 30)
+    return {"ok": True, "memories": mems}
 
 
 @app.post("/api/led/{state}")
@@ -929,7 +1048,7 @@ async def api_led(state: str):
 @app.post("/api/volume/{level}")
 async def api_volume(level: int):
     level = max(0, min(100, level))
-    save_settings({"volume": str(level)})
+    await asyncio.to_thread(save_settings, {"volume": str(level)})
     if active_esp32 and await safe_ws_send_text(active_esp32, {"type": "iot", "action": "volume", "level": level}):
         return {"ok": True, "level": level}
     return {"ok": True, "level": level, "note": "Saved (ESP32 offline, will sync on connect)"}
@@ -1014,7 +1133,7 @@ async def api_music_stream(sid: int = 0):
 @app.get("/api/speak")
 async def api_speak(text: str):
     """Convert text to MP3 audio and stream to browser for playback."""
-    settings = get_settings()
+    settings = await asyncio.to_thread(get_settings)
     voice = settings.get("voice", "hi-IN-SwaraNeural")
     clean_text = clean_for_tts(text) or "Theek hai."
     communicate = edge_tts.Communicate(clean_text, voice)
@@ -1152,6 +1271,7 @@ async def dashboard():
     <div class="topbar">
       <span class="topbar-title" id="pageTitle">Chat</span>
       <button class="btn btn-ghost btn-sm" id="authBtn" onclick="promptToken()" style="display:none">🔑 Set API Token</button>
+      <span id="dbBadge" class="badge offline">DB: —</span>
       <span id="espBadge" class="badge offline">ESP32 Offline</span>
     </div>
     <div class="content">
@@ -1218,7 +1338,10 @@ async def dashboard():
       <div class="page" id="page-history">
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-            <span class="card-title" style="margin-bottom:0">Conversation Memory</span>
+            <div>
+              <span class="card-title" style="margin-bottom:0">Conversation History</span>
+              <div id="dbNote" style="font-size:11px;color:var(--dim);margin-top:3px">Checking database...</div>
+            </div>
             <button class="btn btn-red btn-sm" onclick="clearMem()">🗑 Clear All</button>
           </div>
           <div id="historyList"><div style="color:var(--dim);font-size:13px">No history yet.</div></div>
@@ -1514,6 +1637,11 @@ async def dashboard():
     const conn=r.connected;
     const b=document.getElementById('espBadge');
     b.textContent=conn?'ESP32 Online':'ESP32 Offline';b.className='badge '+(conn?'online':'offline');
+    const isMongo=(r.db_backend==='mongodb');
+    const dbB=document.getElementById('dbBadge');
+    if(dbB){dbB.textContent=isMongo?'MongoDB Atlas':'Local SQLite';dbB.className='badge '+(isMongo?'online':'offline');}
+    const dbN=document.getElementById('dbNote');
+    if(dbN){dbN.textContent=isMongo?'Permanently synced with MongoDB Atlas (last 50 messages shown)':'Using local SQLite (set MONGODB_URI on Render for persistent storage)';}
     document.getElementById('espDot').style.color=conn?'var(--green)':'var(--red)';
     const es=document.getElementById('esp32Status');
     if(es){es.textContent=conn?'🟢 Connected':'🔴 Disconnected';es.style.color=conn?'var(--green)':'var(--red)';}

@@ -7,3 +7,4 @@ python-dotenv
 websockets
 aiohttp
 yt-dlp
+pymongo[srv]
