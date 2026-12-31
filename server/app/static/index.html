@@ -6,554 +6,1760 @@
 <title>Jarvis AI — Console</title>
 <style>
   :root {
-    --bg:      #E9E8F8;
-    --surface: rgba(255, 255, 255, 0.72);
-    --panel:   rgba(255, 255, 255, 0.88);
-    --border:  #D7DCF0;
-    --red:     #4E85D4;
-    --peach:   #F5B69E;
-    --powder:  #8DB9F0;
-    --silver:  #475569;
-    --dim:     #6C7593;
-    --text:    #1A2138;
-    --green:   #15803D;
-    --blue:    #3B76C8;
-    --yellow:  #D97706;
+    --bg-base:     #ECEBF9;
+    --bg-surface:  rgba(255, 255, 255, 0.78);
+    --bg-card:     rgba(255, 255, 255, 0.90);
+    --bg-subtle:   #F4F5FC;
+    --border:      rgba(130, 148, 194, 0.22);
+    --border-hi:   rgba(141, 185, 240, 0.55);
+
+    --powder:      #8DB9F0;
+    --powder-deep: #3E78CC;
+    --powder-soft: rgba(141, 185, 240, 0.20);
+    --peach:       #F5B69E;
+    --peach-deep:  #C96847;
+    --peach-soft:  rgba(245, 182, 158, 0.24);
+    --lavender:    #E9E8F8;
+
+    --text:        #172033;
+    --text-2:      #4B5675;
+    --text-dim:    #7B84A3;
+
+    --green:       #15803D;
+    --green-bg:    #E7F8EE;
+    --green-bd:    #BCE8CD;
+    --warn:        #B45309;
+    --warn-bg:     #FEF3E2;
+    --warn-bd:     #FBD8A8;
+    --danger:      #B43B22;
+    --danger-bg:   #FDEBE6;
+    --danger-bd:   #F6C5B8;
+
+    --shadow-sm:   0 2px 8px rgba(32, 48, 92, 0.04);
+    --shadow-md:   0 12px 32px rgba(32, 48, 92, 0.07);
+    --shadow-btn:  0 6px 16px rgba(62, 120, 204, 0.26);
+    --radius-lg:   20px;
+    --radius-md:   14px;
+    --radius-sm:   10px;
   }
-  *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:linear-gradient(135deg,#E9E8F8 0%,#DCE8FA 52%,#F9E4DC 100%);color:var(--text)}
-  .shell{display:flex;height:100vh;overflow:hidden}
-  .sidebar{width:220px;background:rgba(245,244,252,0.82);backdrop-filter:blur(14px);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
-  .main{flex:1;display:flex;flex-direction:column;overflow:hidden}
-  .topbar{height:56px;background:rgba(255,255,255,0.68);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 24px;gap:12px;flex-shrink:0}
-  .content{flex:1;overflow-y:auto;padding:24px}
-  .page{display:none}
-  .page.active{display:block}
-  .logo{padding:20px 18px 14px;border-bottom:1px solid var(--border)}
-  .logo-title{font-size:19px;font-weight:800;background:linear-gradient(90deg,#4E85D4,#E08263);-webkit-background-clip:text;-webkit-text-fill-color:transparent;letter-spacing:2px}
-  .logo-sub{font-size:10px;color:var(--dim);letter-spacing:3px;margin-top:2px;text-transform:uppercase}
-  .nav{flex:1;padding:10px 0}
-  .nav-item{display:flex;align-items:center;gap:10px;padding:11px 18px;cursor:pointer;font-size:13px;color:var(--dim);transition:all .15s;border-left:3px solid transparent;border-radius:0 10px 10px 0;margin-right:10px}
-  .nav-item:hover{color:var(--text);background:rgba(141,185,240,0.18)}
-  .nav-item.active{color:#1A2138;border-left-color:#4E85D4;background:linear-gradient(90deg,rgba(141,185,240,0.32),rgba(245,182,158,0.22));font-weight:700}
-  .nav-icon{font-size:16px;width:20px;text-align:center}
-  .sidebar-footer{padding:14px 18px;border-top:1px solid var(--border)}
-  .topbar-title{font-size:16px;font-weight:700;flex:1;color:var(--text)}
-  .badge{display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.4px}
-  .badge::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
-  .badge.online{background:#DCFCE7;color:#15803D;border:1px solid #BBF7D0}
-  .badge.offline{background:#FDE8E1;color:#C2410C;border:1px solid var(--peach)}
-  .card{background:var(--panel);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,0.9);border-radius:16px;padding:20px;margin-bottom:18px;box-shadow:0 8px 24px rgba(45,62,108,0.06)}
-  .card-title{font-size:11px;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:14px}
-  .chat-messages{min-height:260px;max-height:420px;overflow-y:auto;background:#F4F3FC;border-radius:12px;padding:14px;margin-bottom:14px;border:1px solid var(--border)}
-  .msg-row{margin-bottom:14px}
-  .msg-role{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
-  .msg-role.user{color:#3B76C8}
-  .msg-role.assistant{color:#C86446}
-  .msg-bubble{background:#FFFFFF;border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.6;border:1px solid var(--border);box-shadow:0 2px 6px rgba(30,40,70,0.04)}
-  .msg-bubble.typing{color:var(--dim);font-style:italic}
-  .input-row{display:flex;gap:10px;align-items:center}
-  .input-row input{flex:1;background:#FFFFFF;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 14px;font-size:14px;outline:none;transition:border .15s,box-shadow .15s}
-  .input-row input:focus{border-color:var(--powder);box-shadow:0 0 0 3px rgba(141,185,240,0.28)}
-  .input-row input::placeholder{color:#949DB8}
-  .btn{display:inline-flex;align-items:center;gap:6px;padding:10px 18px;border:none;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;transition:transform .1s,opacity .15s;letter-spacing:.2px}
-  .btn:hover{opacity:.92;transform:translateY(-1px)}
-  .btn-primary{background:linear-gradient(135deg,#8DB9F0,#5B92DE);color:#FFFFFF;box-shadow:0 4px 12px rgba(91,146,222,0.28)}
-  .btn-ghost{background:#EEF0FB;color:#334155;border:1px solid var(--border)}
-  .btn-green{background:#DCFCE7;color:#15803D;border:1px solid #86EFAC}
-  .btn-red{background:linear-gradient(135deg,#F5B69E,#EA9374);color:#4A1D12;border:1px solid #EE9F82}
-  .btn-purple{background:#E9E8F8;color:#4E85D4;border:1px solid var(--powder)}
-  .btn-stop-audio{background:linear-gradient(135deg,#F5B69E,#EA9374);color:#4A1D12;border:1px solid #EE9F82}
-  .btn-sm{padding:6px 12px;font-size:12px}
-  .form-group{margin-bottom:16px}
-  .form-label{font-size:11px;color:var(--dim);font-weight:600;letter-spacing:1px;text-transform:uppercase;display:block;margin-bottom:6px}
-  .form-input,.form-select,.form-textarea{width:100%;background:#FFFFFF;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:10px 14px;font-size:13px;outline:none;transition:border .15s}
-  .form-input:focus,.form-select:focus,.form-textarea:focus{border-color:var(--powder);box-shadow:0 0 0 3px rgba(141,185,240,0.24)}
-  .form-textarea{resize:vertical;min-height:90px}
-  .form-select option{background:#FFFFFF;color:var(--text)}
-  .btn-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
-  .stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  .stat-card{background:#F5F4FC;border:1px solid var(--border);border-radius:12px;padding:16px}
-  .stat-label{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:1px}
-  .stat-val{font-size:32px;font-weight:800;margin:6px 0 2px}
-  .stat-sub{font-size:11px;color:var(--dim)}
-  .bar-track{height:6px;background:#E2E5F3;border-radius:4px;margin-top:10px;overflow:hidden}
-  .bar-fill{height:100%;border-radius:4px;transition:width .6s,background .3s}
-  .hist-item{padding:10px 14px;background:#F7F6FD;border-radius:10px;margin-bottom:8px;border:1px solid var(--border);font-size:13px;line-height:1.5}
-  .hist-role{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:3px}
-  .hist-role.user{color:#3B76C8}
-  .hist-role.assistant{color:#C86446}
-  .hist-time{font-size:10px;color:var(--dim);float:right}
-  .iot-row{display:flex;align-items:center;justify-content:space-between;background:#F6F5FD;border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-bottom:12px}
-  .voice-bar{display:flex;align-items:center;gap:10px;padding:8px 0}
-  ::-webkit-scrollbar{width:6px}
-  ::-webkit-scrollbar-track{background:transparent}
-  ::-webkit-scrollbar-thumb{background:#C8D0E8;border-radius:4px}
-  @media(max-width:600px){
-    .sidebar{width:56px}
-    .nav-label,.logo-sub,.logo-title,.sidebar-footer{display:none}
-    .nav-item{justify-content:center;padding:12px;margin-right:0}
-    .stat-grid{grid-template-columns:1fr}
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+    color: var(--text);
+    background: var(--bg-base);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Ambient soft pastel backdrop */
+  .bg-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(60% 55% at 10% 10%, rgba(141, 185, 240, 0.34), transparent 70%),
+      radial-gradient(50% 50% at 92% 88%, rgba(245, 182, 158, 0.36), transparent 68%),
+      radial-gradient(45% 45% at 80% 12%, rgba(233, 232, 248, 0.90), transparent 70%),
+      linear-gradient(135deg, #ECEBF9 0%, #E2ECFB 52%, #FBEAE3 100%);
+  }
+
+  .shell {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+  }
+
+  /* ── SIDEBAR ─────────────────────────────────────────────── */
+  .sidebar {
+    width: 248px;
+    background: rgba(250, 250, 255, 0.72);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    padding: 20px 14px 16px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 10px 20px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+  .brand-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, var(--powder) 0%, var(--powder-deep) 55%, var(--peach) 125%);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    box-shadow: 0 6px 16px rgba(62, 120, 204, 0.28);
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: var(--text);
+    line-height: 1.1;
+  }
+  .brand-sub {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  .nav {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+  }
+  .nav-group-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    padding: 12px 12px 4px;
+  }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    cursor: pointer;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-2);
+    transition: background .16s, color .16s, box-shadow .16s, transform .12s;
+    border: 1px solid transparent;
+    user-select: none;
+  }
+  .nav-item:hover {
+    background: rgba(141, 185, 240, 0.14);
+    color: var(--text);
+  }
+  .nav-item.active {
+    background: linear-gradient(100deg, rgba(141, 185, 240, 0.28), rgba(245, 182, 158, 0.20));
+    border-color: rgba(141, 185, 240, 0.36);
+    color: var(--text);
+    font-weight: 700;
+    box-shadow: var(--shadow-sm);
+  }
+  .nav-item svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+  .nav-item.active svg { color: var(--powder-deep); opacity: 1; }
+  .nav-pill {
+    margin-left: auto;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+  }
+  .nav-item.active .nav-pill {
+    background: rgba(255,255,255,0.8);
+    color: var(--powder-deep);
+  }
+
+  .sidebar-card {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: rgba(255, 255, 255, 0.66);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sc-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+  .sc-row strong {
+    color: var(--text);
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+    background: var(--text-dim);
+  }
+  .dot.green { background: #16A34A; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16); }
+  .dot.orange { background: #DC5D3A; box-shadow: 0 0 0 3px rgba(220, 93, 58, 0.16); }
+  .dot.pulse { animation: pulseDot 1.8s infinite; }
+  @keyframes pulseDot {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.20); }
+    50% { box-shadow: 0 0 0 5px rgba(22, 163, 74, 0.06); }
+  }
+
+  /* ── MAIN & TOPBAR ───────────────────────────────────────── */
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .topbar {
+    height: 66px;
+    padding: 0 28px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(255, 255, 255, 0.52);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .topbar-info { flex: 1; min-width: 0; }
+  .topbar-title {
+    font-size: 18px;
+    font-weight: 750;
+    color: var(--text);
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+  }
+  .topbar-sub {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 650;
+    white-space: nowrap;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.8);
+    color: var(--text-2);
+  }
+  .badge.online { background: var(--green-bg); border-color: var(--green-bd); color: var(--green); }
+  .badge.offline { background: var(--danger-bg); border-color: var(--danger-bd); color: var(--danger); }
+  .badge.warn { background: var(--warn-bg); border-color: var(--warn-bd); color: var(--warn); }
+
+  /* ── CONTENT AREA ────────────────────────────────────────── */
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 22px 28px 32px;
+  }
+  .container {
+    max-width: 1020px;
+    margin: 0 auto;
+    width: 100%;
+  }
+  .page { display: none; animation: fadeIn .18s ease; }
+  .page.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* ── CARDS & GRIDS ───────────────────────────────────────── */
+  .card {
+    background: var(--bg-card);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    border-radius: var(--radius-lg);
+    padding: 22px;
+    margin-bottom: 18px;
+    box-shadow: var(--shadow-md);
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .card-title {
+    font-size: 12px;
+    font-weight: 750;
+    color: var(--text-2);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  .card-sub {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 2px;
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .kpi {
+    background: rgba(255, 255, 255, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    cursor: pointer;
+    transition: transform .14s, box-shadow .14s, border-color .14s;
+  }
+  .kpi:hover { transform: translateY(-2px); border-color: var(--border-hi); box-shadow: var(--shadow-md); }
+  .kpi-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+  }
+  .kpi-value {
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-meta { font-size: 11px; color: var(--text-dim); }
+
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  /* ── CHAT ────────────────────────────────────────────────── */
+  .chat-card {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    min-height: 490px;
+    max-height: calc(100vh - 205px);
+  }
+  .chat-top {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(255, 255, 255, 0.55);
+  }
+  .chat-top-left { display: flex; align-items: center; gap: 10px; }
+  .assistant-avatar {
+    width: 32px; height: 32px; border-radius: 10px;
+    background: linear-gradient(135deg, var(--powder), var(--peach));
+    display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 13px;
+    flex-shrink: 0;
+  }
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 20px;
+    background: linear-gradient(180deg, #F6F7FD 0%, #F4F3FC 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .empty-state {
+    margin: auto;
+    text-align: center;
+    color: var(--text-dim);
+    padding: 28px 16px;
+    max-width: 360px;
+  }
+  .empty-state h3 { font-size: 15px; color: var(--text); margin-bottom: 6px; font-weight: 700; }
+  .empty-state p { font-size: 12.5px; line-height: 1.6; }
+
+  .msg-row {
+    display: flex;
+    flex-direction: column;
+    max-width: 80%;
+    animation: fadeIn .16s ease;
+  }
+  .msg-row.user { align-self: flex-end; align-items: flex-end; }
+  .msg-row.assistant { align-self: flex-start; align-items: flex-start; }
+  .msg-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .msg-row.user .msg-meta { color: var(--powder-deep); }
+  .msg-row.assistant .msg-meta { color: var(--peach-deep); }
+  .msg-time { color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .msg-bubble {
+    padding: 11px 15px;
+    border-radius: 16px;
+    font-size: 13.8px;
+    line-height: 1.58;
+    word-break: break-word;
+    box-shadow: var(--shadow-sm);
+  }
+  .msg-row.user .msg-bubble {
+    background: linear-gradient(135deg, #6EA3E8, #4B83D4);
+    color: #fff;
+    border-bottom-right-radius: 5px;
+  }
+  .msg-row.assistant .msg-bubble {
+    background: #FFFFFF;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 5px;
+  }
+  .msg-bubble.error { background: var(--danger-bg); border-color: var(--danger-bd); color: var(--danger); }
+  .msg-actions { display: flex; gap: 6px; margin-top: 5px; }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: none;
+  }
+  .tag-green { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-bd); }
+  .tag-blue  { background: var(--powder-soft); color: var(--powder-deep); border: 1px solid var(--border-hi); }
+  .tag-peach { background: var(--peach-soft); color: var(--peach-deep); border: 1px solid #F3BFA9; }
+
+  .typing-dots { display: inline-flex; gap: 4px; padding: 3px 2px; }
+  .typing-dots span {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--powder-deep); opacity: 0.35;
+    animation: bounceDot 1.2s infinite;
+  }
+  .typing-dots span:nth-child(2) { animation-delay: .18s; }
+  .typing-dots span:nth-child(3) { animation-delay: .36s; }
+  @keyframes bounceDot {
+    0%, 80%, 100% { transform: translateY(0); opacity: 0.35; }
+    40% { transform: translateY(-4px); opacity: 1; }
+  }
+
+  .chat-footer {
+    padding: 12px 16px 14px;
+    border-top: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.78);
+  }
+  .chips {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .chip {
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all .14s;
+  }
+  .chip:hover {
+    background: var(--powder-soft);
+    border-color: var(--border-hi);
+    color: var(--powder-deep);
+  }
+
+  /* ── INPUTS & BUTTONS ────────────────────────────────────── */
+  .input-row { display: flex; gap: 10px; align-items: center; }
+  .input, .form-input, .form-select, .form-textarea {
+    width: 100%;
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 12px;
+    padding: 11px 14px;
+    font-size: 13.5px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .input:focus, .form-input:focus, .form-select:focus, .form-textarea:focus {
+    border-color: var(--powder);
+    box-shadow: 0 0 0 3px rgba(141, 185, 240, 0.25);
+  }
+  .input::placeholder, .form-input::placeholder, .form-textarea::placeholder { color: #9AA3BE; }
+  .input-row .input { flex: 1; }
+  .form-group { margin-bottom: 15px; }
+  .form-group:last-child { margin-bottom: 0; }
+  .form-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-2);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    display: block;
+    margin-bottom: 6px;
+  }
+  .form-textarea { resize: vertical; min-height: 112px; line-height: 1.55; }
+  .form-select { cursor: pointer; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 10px 17px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    font-size: 13px;
+    font-weight: 650;
+    font-family: inherit;
+    cursor: pointer;
+    transition: transform .12s, box-shadow .15s, background .15s, opacity .15s;
+    white-space: nowrap;
+  }
+  .btn:hover { transform: translateY(-1px); opacity: 0.96; }
+  .btn:active { transform: translateY(0); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+  .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+  .btn-primary {
+    background: linear-gradient(135deg, #6EA3E8 0%, #447DD2 100%);
+    color: #fff;
+    box-shadow: var(--shadow-btn);
+  }
+  .btn-ghost { background: #FFFFFF; color: var(--text-2); border-color: var(--border); }
+  .btn-ghost:hover { background: var(--bg-subtle); color: var(--text); }
+  .btn-green { background: var(--green-bg); color: var(--green); border-color: var(--green-bd); }
+  .btn-red, .btn-stop-audio {
+    background: linear-gradient(135deg, #F7C2AE, #ED9C7E);
+    color: #4B1F14;
+    border-color: #ECAE95;
+  }
+  .btn-purple { background: #EEF0FC; color: var(--powder-deep); border-color: rgba(141, 185, 240, 0.5); }
+  .btn-sm { padding: 7px 12px; font-size: 12px; border-radius: 10px; }
+  .btn-xs { padding: 4px 9px; font-size: 11px; border-radius: 8px; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  .toggle-label {
+    display: inline-flex; align-items: center; gap: 7px;
+    cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-2);
+    user-select: none;
+  }
+  .toggle-label input { accent-color: var(--powder-deep); width: 14px; height: 14px; cursor: pointer; }
+
+  /* ── IOT & VOLUME ────────────────────────────────────────── */
+  .list-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    margin-bottom: 12px;
+  }
+  .list-row:last-child { margin-bottom: 0; }
+  .row-title { font-size: 14px; font-weight: 700; color: var(--text); }
+  .row-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+
+  .vol-badge {
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--powder-deep);
+    background: var(--powder-soft);
+    border: 1px solid var(--border-hi);
+    padding: 4px 12px;
+    border-radius: 10px;
+    font-variant-numeric: tabular-nums;
+    min-width: 64px;
+    text-align: center;
+  }
+  input[type="range"].slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: #DDE3F4;
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"].slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px; height: 20px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--powder), var(--powder-deep));
+    border: 3px solid #fff;
+    box-shadow: 0 2px 8px rgba(62, 120, 204, 0.35);
+    cursor: pointer;
+  }
+
+  .cmd-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cmd-box {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+  }
+  .cmd-box-label {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--powder-deep); margin-bottom: 5px;
+  }
+  .cmd-box p { font-size: 12.5px; color: var(--text-2); line-height: 1.55; }
+
+  /* ── MUSIC ───────────────────────────────────────────────── */
+  .now-playing {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 18px;
+    border-radius: var(--radius-md);
+    background: linear-gradient(120deg, rgba(141, 185, 240, 0.22), rgba(245, 182, 158, 0.20));
+    border: 1px solid rgba(141, 185, 240, 0.34);
+  }
+  .np-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .eq {
+    width: 42px; height: 42px; border-radius: 12px;
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    display: flex; align-items: flex-end; justify-content: center;
+    gap: 3px; padding: 11px 9px; flex-shrink: 0;
+  }
+  .eq i {
+    display: block; width: 4px; border-radius: 2px;
+    background: linear-gradient(180deg, var(--powder-deep), var(--peach-deep));
+    height: 6px;
+    transition: height .2s;
+  }
+  .eq.playing i:nth-child(1) { animation: eqBar 0.7s ease-in-out infinite; }
+  .eq.playing i:nth-child(2) { animation: eqBar 0.55s ease-in-out infinite .15s; }
+  .eq.playing i:nth-child(3) { animation: eqBar 0.8s ease-in-out infinite .3s; }
+  .eq.playing i:nth-child(4) { animation: eqBar 0.6s ease-in-out infinite .1s; }
+  @keyframes eqBar { 0%, 100% { height: 6px; } 50% { height: 19px; } }
+
+  .preset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .preset-card {
+    text-align: left;
+    padding: 15px 16px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    cursor: pointer;
+    font-family: inherit;
+    transition: all .15s;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .preset-card:hover {
+    background: #FFFFFF;
+    border-color: var(--border-hi);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+  }
+  .preset-title { font-size: 13.5px; font-weight: 700; color: var(--text); }
+  .preset-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+  .preset-play {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: var(--powder-soft); color: var(--powder-deep);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+
+  /* ── HISTORY & MEMORY ────────────────────────────────────── */
+  .hist-item {
+    padding: 12px 15px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--powder);
+    border-radius: 12px;
+    margin-bottom: 9px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    word-break: break-word;
+  }
+  .hist-item.assistant { border-left-color: var(--peach); background: #FCF9F8; }
+  .hist-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  }
+  .hist-item.user .hist-role { color: var(--powder-deep); }
+  .hist-item.assistant .hist-role { color: var(--peach-deep); }
+  .hist-time { color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  /* ── QUOTA ───────────────────────────────────────────────── */
+  .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .stat-card {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 18px;
+  }
+  .stat-label { font-size: 10.5px; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.1em; }
+  .stat-val { font-size: 34px; font-weight: 850; margin: 6px 0 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .stat-sub { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .bar-track { height: 8px; background: #DFE4F3; border-radius: 999px; margin-top: 12px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width .6s ease, background .3s; }
+
+  /* ── TOAST & MODAL ───────────────────────────────────────── */
+  .toast-wrap {
+    position: fixed;
+    right: 22px;
+    bottom: 22px;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .toast {
+    padding: 10px 16px;
+    border-radius: 12px;
+    background: rgba(23, 32, 51, 0.94);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 10px 28px rgba(23, 32, 51, 0.22);
+    animation: fadeIn .18s ease;
+    max-width: 320px;
+  }
+  .toast.ok { background: #14532D; }
+  .toast.err { background: #7F1D1D; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 70;
+    background: rgba(23, 32, 51, 0.36);
+    backdrop-filter: blur(6px);
+    display: none; place-items: center; padding: 16px;
+  }
+  .modal-backdrop.open { display: grid; }
+  .modal {
+    width: 100%; max-width: 380px;
+    background: #FFFFFF;
+    border-radius: var(--radius-lg);
+    padding: 22px;
+    box-shadow: 0 24px 60px rgba(23, 32, 51, 0.18);
+    border: 1px solid var(--border);
+  }
+  .modal h3 { font-size: 16px; font-weight: 750; margin-bottom: 6px; }
+  .modal p { font-size: 12.5px; color: var(--text-dim); margin-bottom: 14px; line-height: 1.5; }
+
+  /* ── SCROLLBAR ───────────────────────────────────────────── */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(130, 148, 194, 0.35); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(130, 148, 194, 0.55); }
+
+  /* ── MOBILE RESPONSIVE ───────────────────────────────────── */
+  .mobile-nav { display: none; }
+  @media (max-width: 900px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .two-col, .cmd-grid, .preset-grid, .stat-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 720px) {
+    .sidebar { display: none; }
+    .topbar { padding: 0 14px; height: 58px; }
+    .topbar-sub { display: none; }
+    .badge { padding: 5px 9px; font-size: 10.5px; }
+    .content { padding: 14px 14px 86px; }
+    .chat-card { min-height: 410px; max-height: calc(100vh - 220px); }
+    .msg-row { max-width: 92%; }
+    .toast-wrap { bottom: 78px; right: 14px; left: 14px; }
+    .toast { max-width: none; }
+    .mobile-nav {
+      display: flex;
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      z-index: 40;
+      height: 64px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-top: 1px solid var(--border);
+      justify-content: space-around;
+      align-items: center;
+      padding: 0 4px;
+    }
+    .mnav-item {
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      font-size: 9.5px; font-weight: 650; color: var(--text-dim);
+      padding: 6px 8px; border-radius: 10px; cursor: pointer;
+    }
+    .mnav-item svg { width: 18px; height: 18px; }
+    .mnav-item.active { color: var(--powder-deep); background: var(--powder-soft); }
   }
 </style>
 </head>
 <body>
+<div class="bg-canvas"></div>
+
 <div class="shell">
+  <!-- SIDEBAR -->
   <aside class="sidebar">
-    <div class="logo">
-      <div class="logo-title">JARVIS</div>
-      <div class="logo-sub">AI Console v2</div>
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title" id="brandName">JARVIS</div>
+        <div class="brand-sub">AI Console</div>
+      </div>
     </div>
+
     <nav class="nav">
-      <div class="nav-item active" onclick="showPage('chat',this)"><span class="nav-icon">💬</span><span class="nav-label">Chat</span></div>
-      <div class="nav-item" onclick="showPage('settings',this)"><span class="nav-icon">⚙️</span><span class="nav-label">Settings</span></div>
-      <div class="nav-item" onclick="showPage('history',this)"><span class="nav-icon">📜</span><span class="nav-label">History</span></div>
-      <div class="nav-item" onclick="showPage('memory',this)"><span class="nav-icon">🧠</span><span class="nav-label">Memory</span></div>
-      <div class="nav-item" onclick="showPage('iot',this)"><span class="nav-icon">💡</span><span class="nav-label">IoT / LED</span></div>
-      <div class="nav-item" onclick="showPage('music',this)"><span class="nav-icon">🎵</span><span class="nav-label">Music</span></div>
-      <div class="nav-item" onclick="showPage('quota',this)"><span class="nav-icon">📊</span><span class="nav-label">API Quota</span></div>
+      <div class="nav-group-label">Workspace</div>
+      <div class="nav-item active" data-page="chat" onclick="showPage('chat')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Chat</span>
+      </div>
+      <div class="nav-item" data-page="music" onclick="showPage('music')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span>Music &amp; Radio</span>
+      </div>
+      <div class="nav-item" data-page="iot" onclick="showPage('iot')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+        <span>IoT Control</span>
+      </div>
+
+      <div class="nav-group-label">Data &amp; Memory</div>
+      <div class="nav-item" data-page="history" onclick="showPage('history')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+        <span>History</span>
+        <span class="nav-pill" id="histCount">0</span>
+      </div>
+      <div class="nav-item" data-page="memory" onclick="showPage('memory')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/></svg>
+        <span>Memory</span>
+        <span class="nav-pill" id="memCount">0</span>
+      </div>
+
+      <div class="nav-group-label">System</div>
+      <div class="nav-item" data-page="quota" onclick="showPage('quota')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        <span>API Quota</span>
+      </div>
+      <div class="nav-item" data-page="settings" onclick="showPage('settings')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </div>
     </nav>
-    <div class="sidebar-footer" style="font-size:11px;color:var(--dim)">ESP32 &nbsp;<span id="espDot">●</span></div>
-  </aside>
-  <div class="main">
-    <div class="topbar">
-      <span class="topbar-title" id="pageTitle">Chat</span>
-      <button class="btn btn-ghost btn-sm" id="authBtn" onclick="promptToken()" style="display:none">🔑 Set API Token</button>
-      <span id="dbBadge" class="badge offline">DB: —</span>
-      <span id="espBadge" class="badge offline">ESP32 Offline</span>
+
+    <div class="sidebar-card">
+      <div class="sc-row"><span>ESP32</span><strong><span class="dot" id="espDot"></span><span id="sideEsp">Offline</span></strong></div>
+      <div class="sc-row"><span>Database</span><strong id="sideDb">—</strong></div>
+      <div class="sc-row"><span>Volume</span><strong id="sideVol">80%</strong></div>
+      <div class="sc-row"><span>Voice</span><strong id="sideVoice">Swara</strong></div>
     </div>
-    <div class="content">
+  </aside>
 
-      <!-- CHAT -->
-      <div class="page active" id="page-chat">
-        <div class="card">
-          <div class="card-title">AI Response</div>
-          <div class="chat-messages" id="chatBox">
-            <div class="msg-row">
-              <div class="msg-role assistant">Jarvis</div>
-              <div class="msg-bubble typing">Jarvis's reply will appear here...</div>
+  <!-- MAIN -->
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-info">
+        <div class="topbar-title" id="pageTitle">Chat</div>
+        <div class="topbar-sub" id="pageSub">Real-time AI assistant &amp; ESP32 command console</div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-ghost btn-sm" id="authBtn" onclick="openTokenModal()" style="display:none">Set Token</button>
+        <span id="dbBadge" class="badge warn"><span class="dot orange"></span><span>DB: —</span></span>
+        <span id="espBadge" class="badge offline"><span class="dot orange"></span><span>ESP32 Offline</span></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="container">
+
+        <!-- CHAT -->
+        <section class="page active" id="page-chat">
+          <div class="kpi-grid">
+            <div class="kpi" onclick="showPage('iot')">
+              <span class="kpi-label">Device</span>
+              <span class="kpi-value" id="kpiEsp">Offline</span>
+              <span class="kpi-meta">WebSocket link</span>
+            </div>
+            <div class="kpi" onclick="showPage('iot')">
+              <span class="kpi-label">Speaker Volume</span>
+              <span class="kpi-value" id="kpiVol">80%</span>
+              <span class="kpi-meta">Click to adjust</span>
+            </div>
+            <div class="kpi" onclick="showPage('music')">
+              <span class="kpi-label">Audio Stream</span>
+              <span class="kpi-value" id="kpiMusic">Idle</span>
+              <span class="kpi-meta" id="kpiMusicSub">Radio &amp; songs ready</span>
+            </div>
+            <div class="kpi" onclick="showPage('memory')">
+              <span class="kpi-label">Memories</span>
+              <span class="kpi-value" id="kpiMem">0</span>
+              <span class="kpi-meta" id="kpiDbMeta">Cloud synced</span>
             </div>
           </div>
-          <div class="voice-bar">
-            <button class="btn btn-purple btn-sm" id="speakBtn" onclick="toggleSpeak()" style="display:none">🔊 Play</button>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--dim)">
-              <input type="checkbox" id="autoSpeak" checked style="accent-color:var(--red)"> Auto Voice
-            </label>
-          </div>
-          <div class="input-row">
-            <input id="testInput" placeholder="Ask Jarvis anything..." onkeydown="if(event.key==='Enter') sendTest()">
-            <button class="btn btn-primary" onclick="sendTest()">Send ➤</button>
-          </div>
-        </div>
-      </div>
 
-      <!-- SETTINGS -->
-      <div class="page" id="page-settings">
-        <div class="card">
-          <div class="card-title">Assistant Identity</div>
-          <div class="form-group">
-            <label class="form-label">Assistant Name</label>
-            <input class="form-input" id="name" placeholder="Jarvis">
-          </div>
-          <div class="form-group">
-            <label class="form-label">Default Weather City</label>
-            <input class="form-input" id="city" placeholder="Indore">
-          </div>
-          <div class="form-group">
-            <label class="form-label">Personality / System Prompt</label>
-            <textarea class="form-textarea" id="prompt" rows="5"></textarea>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">Voice Engine</div>
-          <div class="form-group">
-            <label class="form-label">TTS Voice (Edge-TTS)</label>
-            <select class="form-select" id="voice">
-              <option value="hi-IN-SwaraNeural">🇮🇳 Hindi Female — Swara</option>
-              <option value="hi-IN-MadhurNeural">🇮🇳 Hindi Male — Madhur</option>
-              <option value="en-IN-NeerjaNeural">🇮🇳 English Female — Neerja</option>
-              <option value="en-IN-PrabhatNeural">🇮🇳 English Male — Prabhat</option>
-            </select>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-primary" onclick="saveSettings()">💾 Save Changes</button>
-          </div>
-          <div id="saveMsg" style="margin-top:10px;font-size:12px;color:var(--green);display:none">✓ Settings saved!</div>
-        </div>
-      </div>
-
-      <!-- HISTORY -->
-      <div class="page" id="page-history">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-            <div>
-              <span class="card-title" style="margin-bottom:0">Conversation History</span>
-              <div id="dbNote" style="font-size:11px;color:var(--dim);margin-top:3px">Checking database...</div>
-            </div>
-            <button class="btn btn-red btn-sm" onclick="clearMem()">🗑 Clear All</button>
-          </div>
-          <div id="historyList"><div style="color:var(--dim);font-size:13px">No history yet.</div></div>
-        </div>
-      </div>
-
-      <!-- MEMORY -->
-      <div class="page" id="page-memory">
-        <div class="card">
-          <div class="card-title">Add Long-Term Memory</div>
-          <div class="input-row">
-            <input id="memInput" placeholder="e.g. My name is Jay / I like coffee..." onkeydown="if(event.key==='Enter') addMem()">
-            <button class="btn btn-primary" onclick="addMem()">💾 Save</button>
-          </div>
-          <div style="margin-top:8px;font-size:11px;color:var(--dim)">Jarvis will remember these facts even after ESP32 is turned off and on.</div>
-        </div>
-        <div class="card">
-          <div class="card-title">Saved Memories</div>
-          <div id="memoryList"><div style="color:var(--dim);font-size:13px">No long-term memories saved yet.</div></div>
-        </div>
-      </div>
-
-      <!-- IOT -->
-      <div class="page" id="page-iot">
-        <div class="card">
-          <div class="card-title">IoT Device Control</div>
-          <div class="iot-row">
-            <div>
-              <div style="font-size:14px;font-weight:600">💡 Room LED / Light</div>
-              <div style="font-size:11px;color:var(--dim);margin-top:2px">ESP32 GPIO controlled</div>
-            </div>
-            <div class="btn-row">
-              <button class="btn btn-green btn-sm" onclick="ledCtrl('on')">ON</button>
-              <button class="btn btn-red btn-sm" onclick="ledCtrl('off')">OFF</button>
-            </div>
-          </div>
-          <div class="iot-row" style="flex-direction:column;align-items:stretch;gap:12px">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div>
-                <div style="font-size:14px;font-weight:600">🔊 Speaker Volume</div>
-                <div style="font-size:11px;color:var(--dim);margin-top:2px">ESP32 I2S Amplifier (0% – 100%)</div>
+          <div class="card chat-card">
+            <div class="chat-top">
+              <div class="chat-top-left">
+                <div class="assistant-avatar" id="chatAvatar">J</div>
+                <div>
+                  <div style="font-size:13.5px;font-weight:750" id="chatName">Jarvis</div>
+                  <div style="font-size:11px;color:var(--text-dim)" id="chatVoiceSub">Hindi Female · Swara</div>
+                </div>
               </div>
-              <span id="volVal" style="font-size:18px;font-weight:800;color:var(--red)">80%</span>
+              <div class="btn-row">
+                <button class="btn btn-purple btn-xs" id="speakBtn" onclick="toggleSpeak()" style="display:none">Play Reply</button>
+                <label class="toggle-label">
+                  <input type="checkbox" id="autoSpeak" checked> Auto Voice
+                </label>
+              </div>
             </div>
-            <input type="range" id="volSlider" min="0" max="100" value="80" style="width:100%;accent-color:var(--red);cursor:pointer" onpointerdown="window._draggingVol=true" onpointerup="window._draggingVol=false" oninput="document.getElementById('volVal').textContent=this.value+'%'" onchange="window._draggingVol=false;setVolume(this.value)">
-            <div class="btn-row">
-              <button class="btn btn-ghost btn-sm" onclick="setVolume(0)">🔇 Mute</button>
-              <button class="btn btn-ghost btn-sm" onclick="setVolume(25)">🔉 Low (25%)</button>
-              <button class="btn btn-ghost btn-sm" onclick="setVolume(55)">🔊 Med (55%)</button>
-              <button class="btn btn-ghost btn-sm" onclick="setVolume(85)">📢 High (85%)</button>
-              <button class="btn btn-ghost btn-sm" onclick="setVolume(100)">🔥 Max (100%)</button>
-            </div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">Voice Command Examples</div>
-          <div style="font-size:13px;color:var(--dim);line-height:2.2">
-            🎙 <b style="color:var(--text)">"Turn on the light"</b> / <b style="color:var(--text)">"Turn off the light"</b><br>
-            🎙 <b style="color:var(--text)">"Set volume high"</b> / <b style="color:var(--text)">"Set volume low"</b><br>
-            🎙 <b style="color:var(--text)">"Set volume medium"</b> / <b style="color:var(--text)">"Set volume to 40%"</b><br>
-            🎙 <b style="color:var(--text)">"Increase volume"</b> / <b style="color:var(--text)">"Mute speaker"</b>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">ESP32 Connection</div>
-          <div id="esp32Status" style="font-size:24px;font-weight:800;color:var(--dim)">—</div>
-          <div style="font-size:11px;color:var(--dim);margin-top:4px">WebSocket status</div>
-        </div>
-      </div>
 
-      <!-- MUSIC -->
-      <div class="page" id="page-music">
-        <div class="card">
-          <div class="card-title">Now Playing on ESP32</div>
-          <div class="iot-row" style="margin-bottom:0">
-            <div>
-              <div id="musicTitle" style="font-size:15px;font-weight:700;color:var(--text)">Nothing playing</div>
-              <div id="musicSource" style="font-size:11px;color:var(--dim);margin-top:3px">Idle</div>
+            <div class="chat-messages" id="chatBox">
+              <div class="empty-state">
+                <h3>Ready when you are</h3>
+                <p>Ask a question in English or Hinglish, check live weather, toggle your ESP32 LED, set volume, or start a radio stream.</p>
+              </div>
             </div>
-            <button class="btn btn-red btn-sm" onclick="stopMusic()">⏹ Stop</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">Play Any Song or URL</div>
-          <div class="input-row">
-            <input id="musicQuery" placeholder="Enter song name (e.g. Kesariya, Tum Hi Ho) or MP3 URL..." onkeydown="if(event.key==='Enter') playMusic()">
-            <button class="btn btn-primary" onclick="playMusic()">▶ Play</button>
-          </div>
-          <div id="musicStatus" style="margin-top:10px;font-size:12px;color:var(--dim)"></div>
-        </div>
-        <div class="card">
-          <div class="card-title">Live Radio &amp; Ambient Presets</div>
-          <div class="btn-row">
-            <button class="btn btn-ghost" onclick="playMusic('lofi','radio')">🎧 Lo-Fi Beats</button>
-            <button class="btn btn-ghost" onclick="playMusic('hindi radio','radio')">🇮🇳 Hindi Radio</button>
-            <button class="btn btn-ghost" onclick="playMusic('rain','radio')">🌧️ Rain / Ambient</button>
-            <button class="btn btn-ghost" onclick="playMusic('chill','radio')">🎶 Indie Chill</button>
-          </div>
-        </div>
-      </div>
 
-      <!-- QUOTA -->
-      <div class="page" id="page-quota">
-        <div class="card">
-          <div class="card-title">Groq API Usage</div>
-          <div class="stat-grid">
-            <div class="stat-card">
-              <div class="stat-label">Requests Remaining</div>
-              <div class="stat-val" id="reqRem" style="color:var(--green)">—</div>
-              <div class="stat-sub" id="reqLim">of — | Reset: —</div>
-              <div class="bar-track"><div class="bar-fill" id="reqBar" style="width:0%;background:var(--green)"></div></div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">Tokens Remaining</div>
-              <div class="stat-val" id="tokRem" style="color:var(--blue)">—</div>
-              <div class="stat-sub" id="tokLim">of — | Reset: —</div>
-              <div class="bar-track"><div class="bar-fill" id="tokBar" style="width:0%;background:var(--blue)"></div></div>
+            <div class="chat-footer">
+              <div class="chips">
+                <button class="chip" onclick="quickAsk('Aaj ka mausam kaisa hai?')">Weather</button>
+                <button class="chip" onclick="quickAsk('Turn on the light')">Light ON</button>
+                <button class="chip" onclick="quickAsk('Turn off the light')">Light OFF</button>
+                <button class="chip" onclick="quickAsk('Set volume to 70%')">Vol 70%</button>
+                <button class="chip" onclick="quickAsk('Play lofi radio')">Play Lo-Fi</button>
+              </div>
+              <div class="input-row">
+                <input class="input" id="testInput" placeholder="Ask Jarvis anything (English or Hinglish)..." onkeydown="if(event.key==='Enter') sendTest()">
+                <button class="btn btn-primary" id="sendBtn" onclick="sendTest()">
+                  <span>Send</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+              </div>
             </div>
           </div>
-          <div style="margin-top:14px;font-size:12px;color:var(--dim)" id="quotaNote">Send a message first to see quota data.</div>
-        </div>
-        <div class="card">
-          <div class="card-title">Active Model</div>
-          <div id="modelName" style="font-size:18px;font-weight:700;color:var(--silver)">—</div>
-        </div>
-      </div>
+        </section>
 
+        <!-- MUSIC -->
+        <section class="page" id="page-music">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Now Playing on ESP32</div>
+                <div class="card-sub">Dedicated HTTP chunked PCM stream (16 kHz mono)</div>
+              </div>
+              <button class="btn btn-red btn-sm" onclick="stopMusic()">
+                <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                <span>Stop</span>
+              </button>
+            </div>
+            <div class="now-playing">
+              <div class="np-left">
+                <div class="eq" id="eqBars"><i></i><i></i><i></i><i></i></div>
+                <div style="min-width:0">
+                  <div id="musicTitle" style="font-size:15.5px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Nothing playing</div>
+                  <div id="musicSource" style="font-size:12px;color:var(--text-dim);margin-top:2px">Idle — pick a station or search a song below</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Play Any Song or Stream URL</div>
+                <div class="card-sub">Searches YouTube / Audius automatically, or paste a direct audio URL</div>
+              </div>
+            </div>
+            <div class="input-row">
+              <input class="input" id="musicQuery" placeholder="e.g. Kesariya, Tum Hi Ho, or direct MP3 stream URL..." onkeydown="if(event.key==='Enter') playMusic()">
+              <button class="btn btn-primary" onclick="playMusic()">
+                <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span>Play</span>
+              </button>
+            </div>
+            <div id="musicStatus" style="margin-top:10px;font-size:12px;color:var(--text-dim)"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Live Radio &amp; Ambient Presets</div>
+            </div>
+            <div class="preset-grid">
+              <button class="preset-card" onclick="playMusic('lofi','radio')">
+                <div><div class="preset-title">Lo-Fi &amp; Groove</div><div class="preset-sub">SomaFM · Chill beats 24/7</div></div>
+                <span class="preset-play"><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+              </button>
+              <button class="preset-card" onclick="playMusic('hindi radio','radio')">
+                <div><div class="preset-title">Hindi Live Radio</div><div class="preset-sub">RadioBrowser · Top station</div></div>
+                <span class="preset-play"><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+              </button>
+              <button class="preset-card" onclick="playMusic('rain','radio')">
+                <div><div class="preset-title">Deep Space Ambient</div><div class="preset-sub">SomaFM · Focus &amp; calm</div></div>
+                <span class="preset-play"><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+              </button>
+              <button class="preset-card" onclick="playMusic('chill','radio')">
+                <div><div class="preset-title">Indie Pop Chill</div><div class="preset-sub">SomaFM · Upbeat indie mix</div></div>
+                <span class="preset-play"><svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- IOT -->
+        <section class="page" id="page-iot">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">Room LED Control</div>
+                  <div class="card-sub">ESP32 GPIO 18 output</div>
+                </div>
+              </div>
+              <div class="list-row">
+                <div>
+                  <div class="row-title">Smart Light</div>
+                  <div class="row-sub">Strictly AI / Dashboard controlled</div>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-green btn-sm" onclick="ledCtrl('on')">ON</button>
+                  <button class="btn btn-red btn-sm" onclick="ledCtrl('off')">OFF</button>
+                </div>
+              </div>
+              <div class="list-row" style="margin-top:12px">
+                <div>
+                  <div class="row-title">ESP32 Link</div>
+                  <div class="row-sub">Real-time WebSocket status</div>
+                </div>
+                <span id="esp32Status" style="font-size:13px;font-weight:750;color:var(--text-dim)">Offline</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">Speaker Volume</div>
+                  <div class="card-sub">MAX98357A I2S Amplifier (0–100%)</div>
+                </div>
+                <span class="vol-badge" id="volVal">80%</span>
+              </div>
+              <div style="padding:8px 0 16px">
+                <input type="range" class="slider" id="volSlider" min="0" max="100" value="80"
+                  onpointerdown="window._draggingVol=true" onpointerup="window._draggingVol=false"
+                  oninput="document.getElementById('volVal').textContent=this.value+'%'"
+                  onchange="window._draggingVol=false;setVolume(this.value)">
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-ghost btn-sm" onclick="setVolume(0)">Mute</button>
+                <button class="btn btn-ghost btn-sm" onclick="setVolume(25)">Low 25%</button>
+                <button class="btn btn-ghost btn-sm" onclick="setVolume(55)">Med 55%</button>
+                <button class="btn btn-ghost btn-sm" onclick="setVolume(85)">High 85%</button>
+                <button class="btn btn-ghost btn-sm" onclick="setVolume(100)">Max 100%</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Voice Command Reference</div>
+                <div class="card-sub">Hold PTT button (GPIO 19) to speak — supports English &amp; Hinglish</div>
+              </div>
+            </div>
+            <div class="cmd-grid">
+              <div class="cmd-box"><div class="cmd-box-label">Lighting</div><p>"Turn on the light" / "Light off karo"</p></div>
+              <div class="cmd-box"><div class="cmd-box-label">Volume</div><p>"Set volume to 40%" / "Mute speaker"</p></div>
+              <div class="cmd-box"><div class="cmd-box-label">Music &amp; Radio</div><p>"Play lofi radio" / "Kesariya song play karo"</p></div>
+              <div class="cmd-box"><div class="cmd-box-label">Weather &amp; Memory</div><p>"Aaj ka mausam?" / "Remember my name is Jay"</p></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- HISTORY -->
+        <section class="page" id="page-history">
+          <div class="card">
+            <div class="card-head" style="flex-wrap:wrap">
+              <div>
+                <div class="card-title">Conversation History</div>
+                <div class="card-sub" id="dbNote">Checking database...</div>
+              </div>
+              <div class="btn-row">
+                <input class="input" id="histFilter" placeholder="Filter messages..." style="width:210px;padding:7px 12px;font-size:12.5px" oninput="renderHistory()">
+                <button class="btn btn-red btn-sm" onclick="clearMem()">Clear All</button>
+              </div>
+            </div>
+            <div id="historyList"><div style="color:var(--text-dim);font-size:13px">No history yet.</div></div>
+          </div>
+        </section>
+
+        <!-- MEMORY -->
+        <section class="page" id="page-memory">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Add Long-Term Memory</div>
+                <div class="card-sub">Persisted in cloud DB and injected into assistant context on every request</div>
+              </div>
+            </div>
+            <div class="chips" style="margin-bottom:10px">
+              <button class="chip" onclick="document.getElementById('memInput').value='My name is Jay'">My name is...</button>
+              <button class="chip" onclick="document.getElementById('memInput').value='My city is Indore'">My city is...</button>
+              <button class="chip" onclick="document.getElementById('memInput').value='Keep answers short in Hinglish'">Reply style</button>
+            </div>
+            <div class="input-row">
+              <input class="input" id="memInput" placeholder="e.g. My name is Jay / I like black coffee..." onkeydown="if(event.key==='Enter') addMem()">
+              <button class="btn btn-primary" onclick="addMem()">Save Memory</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Saved Memories</div>
+            </div>
+            <div id="memoryList"><div style="color:var(--text-dim);font-size:13px">No long-term memories saved yet.</div></div>
+          </div>
+        </section>
+
+        <!-- QUOTA -->
+        <section class="page" id="page-quota">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Groq API Rate Limits</div>
+                <div class="card-sub">Live values parsed from the most recent LLM response headers</div>
+              </div>
+              <a class="btn btn-ghost btn-sm" href="https://console.groq.com/usage" target="_blank" rel="noopener" style="text-decoration:none">Groq Console</a>
+            </div>
+            <div class="stat-grid">
+              <div class="stat-card">
+                <div class="stat-label">Requests Remaining (Daily)</div>
+                <div class="stat-val" id="reqRem" style="color:var(--green)">—</div>
+                <div class="stat-sub" id="reqLim">of — · Reset: —</div>
+                <div class="bar-track"><div class="bar-fill" id="reqBar" style="width:0%;background:var(--green)"></div></div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-label">Tokens Remaining (Per Min)</div>
+                <div class="stat-val" id="tokRem" style="color:var(--powder-deep)">—</div>
+                <div class="stat-sub" id="tokLim">of — · Reset: —</div>
+                <div class="bar-track"><div class="bar-fill" id="tokBar" style="width:0%;background:var(--powder-deep)"></div></div>
+              </div>
+            </div>
+            <div id="quotaNote" style="margin-top:12px;font-size:12px;color:var(--text-dim)">Send a message in Chat or via ESP32 to load live quota metrics.</div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><div class="card-title">Active LLM Model</div></div>
+              <div id="modelName" style="font-size:18px;font-weight:800;color:var(--text)">—</div>
+              <div style="font-size:12px;color:var(--text-dim);margin-top:4px">Whisper STT: whisper-large-v3-turbo</div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">Storage Backend</div></div>
+              <div id="quotaDbName" style="font-size:18px;font-weight:800;color:var(--text)">—</div>
+              <div id="quotaDbSub" style="font-size:12px;color:var(--text-dim);margin-top:4px">Database persistence status</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SETTINGS -->
+        <section class="page" id="page-settings">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><div class="card-title">Assistant Identity</div></div>
+              <div class="form-group">
+                <label class="form-label">Assistant Name</label>
+                <input class="form-input" id="name" placeholder="Jarvis">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Default Weather City</label>
+                <input class="form-input" id="city" placeholder="Indore">
+              </div>
+              <div class="form-group">
+                <label class="form-label">TTS Voice (Edge-TTS)</label>
+                <select class="form-select" id="voice">
+                  <option value="hi-IN-SwaraNeural">Hindi Female — Swara</option>
+                  <option value="hi-IN-MadhurNeural">Hindi Male — Madhur</option>
+                  <option value="en-IN-NeerjaNeural">English Female — Neerja</option>
+                  <option value="en-IN-PrabhatNeural">English Male — Prabhat</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><div class="card-title">Personality &amp; System Prompt</div></div>
+              <div class="form-group">
+                <label class="form-label">Instructions</label>
+                <textarea class="form-textarea" id="prompt" rows="8"></textarea>
+              </div>
+              <div class="btn-row" style="justify-content:flex-end">
+                <button class="btn btn-primary" onclick="saveSettings()">Save Changes</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- MOBILE BOTTOM NAV -->
+<nav class="mobile-nav">
+  <div class="mnav-item active" data-page="chat" onclick="showPage('chat')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    <span>Chat</span>
+  </div>
+  <div class="mnav-item" data-page="music" onclick="showPage('music')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    <span>Music</span>
+  </div>
+  <div class="mnav-item" data-page="iot" onclick="showPage('iot')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+    <span>IoT</span>
+  </div>
+  <div class="mnav-item" data-page="history" onclick="showPage('history')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+    <span>History</span>
+  </div>
+  <div class="mnav-item" data-page="memory" onclick="showPage('memory')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/></svg>
+    <span>Memory</span>
+  </div>
+  <div class="mnav-item" data-page="settings" onclick="showPage('settings')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2m10-10h-2M4 12H2"/></svg>
+    <span>More</span>
+  </div>
+</nav>
+
+<!-- TOKEN MODAL -->
+<div class="modal-backdrop" id="tokenModal">
+  <div class="modal">
+    <h3>API Token Required</h3>
+    <p>Enter the server <code>API_TOKEN</code> to connect this dashboard to protected endpoints.</p>
+    <input class="form-input" id="tokenInput" type="password" placeholder="Enter API token..." onkeydown="if(event.key==='Enter') submitToken()">
+    <div class="btn-row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn btn-ghost btn-sm" onclick="closeTokenModal()">Cancel</button>
+      <button class="btn btn-primary btn-sm" onclick="submitToken()">Save Token</button>
     </div>
   </div>
 </div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
 <script>
-  const urlTok=new URLSearchParams(location.search).get('token');
-  if(urlTok)localStorage.setItem('jarvis_token',urlTok);
-  function getToken(){return localStorage.getItem('jarvis_token')||'';}
-  function promptToken(){
-    const t=prompt('Enter Jarvis API Token:',getToken());
-    if(t!==null){localStorage.setItem('jarvis_token',t.trim());load();}
+  const VOICE_LABELS = {
+    'hi-IN-SwaraNeural':   { short: 'Swara',   full: 'Hindi Female · Swara' },
+    'hi-IN-MadhurNeural':  { short: 'Madhur',  full: 'Hindi Male · Madhur' },
+    'en-IN-NeerjaNeural':  { short: 'Neerja',  full: 'English Female · Neerja' },
+    'en-IN-PrabhatNeural': { short: 'Prabhat', full: 'English Male · Prabhat' }
+  };
+  const PAGE_META = {
+    chat:     ['Chat',             'Real-time AI assistant & ESP32 command console'],
+    music:    ['Music & Radio',    'Stream live radio stations or songs directly to ESP32'],
+    iot:      ['IoT Control',      'Hardware LED & I2S speaker volume management'],
+    history:  ['History',          'Persistent conversation logs synced with your database'],
+    memory:   ['Long-Term Memory', 'Personal facts remembered across reboots & sessions'],
+    quota:    ['API Quota',        'Live Groq request & token limits from recent calls'],
+    settings: ['Settings',         'Customize assistant identity, voice, city & prompt']
+  };
+
+  const urlTok = new URLSearchParams(location.search).get('token');
+  if (urlTok) localStorage.setItem('jarvis_token', urlTok);
+  function getToken() { return localStorage.getItem('jarvis_token') || ''; }
+  function openTokenModal() {
+    document.getElementById('tokenInput').value = getToken();
+    document.getElementById('tokenModal').classList.add('open');
+    setTimeout(() => document.getElementById('tokenInput').focus(), 50);
   }
-  async function apiFetch(url,opts={}){
-    const headers=Object.assign({},opts.headers||{});
-    const tok=getToken();
-    if(tok)headers['Authorization']='Bearer '+tok;
-    const res=await fetch(url,Object.assign({},opts,{headers}));
-    const ab=document.getElementById('authBtn');
-    if(res.status===401){
-      if(ab)ab.style.display='inline-flex';
-      throw new Error('Unauthorized (click Set API Token)');
+  function closeTokenModal() { document.getElementById('tokenModal').classList.remove('open'); }
+  function submitToken() {
+    localStorage.setItem('jarvis_token', document.getElementById('tokenInput').value.trim());
+    closeTokenModal();
+    load();
+  }
+
+  function toast(msg, type = '') {
+    const w = document.getElementById('toastWrap');
+    const el = document.createElement('div');
+    el.className = 'toast' + (type ? ' ' + type : '');
+    el.textContent = msg;
+    w.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 260); }, 2600);
+  }
+
+  function escH(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function apiFetch(url, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    const tok = getToken();
+    if (tok) headers['Authorization'] = 'Bearer ' + tok;
+    const res = await fetch(url, Object.assign({}, opts, { headers }));
+    const ab = document.getElementById('authBtn');
+    if (res.status === 401) {
+      if (ab) ab.style.display = 'inline-flex';
+      throw new Error('Unauthorized — click Set Token');
     }
-    if(ab&&tok)ab.style.display='none';
-    if(!res.ok){
-      let errMsg='HTTP '+res.status;
-      try{const ej=await res.json();errMsg=ej.detail||ej.error||errMsg;}catch(e){}
+    if (ab && tok) ab.style.display = 'none';
+    if (!res.ok) {
+      let errMsg = 'HTTP ' + res.status;
+      try { const ej = await res.json(); errMsg = ej.detail || ej.error || errMsg; } catch (e) {}
       throw new Error(errMsg);
     }
     return res.json();
   }
-  function showPage(id,navEl){
-    document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
-    document.getElementById('page-'+id).classList.add('active');
-    document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
-    if(navEl)navEl.classList.add('active');
-    const t={chat:'Chat',settings:'Settings',history:'History',memory:'Long-Term Memory',iot:'IoT / LED',music:'Music & Radio',quota:'API Quota'};
-    document.getElementById('pageTitle').textContent=t[id]||id;
-    if(id==='history'||id==='memory'||id==='quota')load();
+
+  function showPage(id) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    const target = document.getElementById('page-' + id);
+    if (target) target.classList.add('active');
+    document.querySelectorAll('.nav-item, .mnav-item').forEach(n => {
+      n.classList.toggle('active', n.dataset.page === id);
+    });
+    const meta = PAGE_META[id] || [id, ''];
+    document.getElementById('pageTitle').textContent = meta[0];
+    document.getElementById('pageSub').textContent = meta[1];
+    if (id === 'history' || id === 'memory' || id === 'quota') load();
   }
-  let currentAudio=null,audioStopped=false;
-  function setSpeakBtnPlaying(playing){
-    const b=document.getElementById('speakBtn');
-    if(!b)return;
-    b.classList.remove('btn-purple','btn-stop-audio');
-    if(playing){b.textContent='⏹ Stop';b.classList.add('btn-stop-audio');}
-    else{b.textContent='🔊 Play';b.classList.add('btn-purple');}
+
+  let currentAudio = null, audioStopped = false;
+  function setSpeakBtnPlaying(playing) {
+    const b = document.getElementById('speakBtn');
+    if (!b) return;
+    b.classList.remove('btn-purple', 'btn-stop-audio');
+    if (playing) { b.textContent = 'Stop Audio'; b.classList.add('btn-stop-audio'); }
+    else { b.textContent = 'Play Reply'; b.classList.add('btn-purple'); }
   }
-  function stopAudio(){
-    audioStopped=true;
-    if(currentAudio){currentAudio.onended=null;currentAudio.onerror=null;currentAudio.pause();currentAudio.src='';currentAudio.load();currentAudio=null;}
+  function stopAudio() {
+    audioStopped = true;
+    if (currentAudio) {
+      currentAudio.onended = null; currentAudio.onerror = null;
+      currentAudio.pause(); currentAudio.src = ''; currentAudio.load();
+      currentAudio = null;
+    }
     setSpeakBtnPlaying(false);
   }
-  function speakText(text){
-    stopAudio();audioStopped=false;
-    const tok=getToken();
-    const url='/api/speak?text='+encodeURIComponent(text)+(tok?'&token='+encodeURIComponent(tok):'');
-    currentAudio=new Audio();currentAudio.preload='auto';
-    currentAudio.oncanplay=function(){
-      if(audioStopped)return;
-      this.play().catch(()=>{});
+  function speakText(text) {
+    stopAudio(); audioStopped = false;
+    const tok = getToken();
+    const url = '/api/speak?text=' + encodeURIComponent(text) + (tok ? '&token=' + encodeURIComponent(tok) : '');
+    currentAudio = new Audio(); currentAudio.preload = 'auto';
+    currentAudio.oncanplay = function() {
+      if (audioStopped) return;
+      this.play().catch(() => {});
       setSpeakBtnPlaying(true);
     };
-    currentAudio.onended=function(){
-      setSpeakBtnPlaying(false);
-      currentAudio=null;
-    };
-    currentAudio.onerror=function(){currentAudio=null;};
-    currentAudio.src=url;
+    currentAudio.onended = function() { setSpeakBtnPlaying(false); currentAudio = null; };
+    currentAudio.onerror = function() { setSpeakBtnPlaying(false); currentAudio = null; };
+    currentAudio.src = url;
   }
-  function toggleSpeak(){
-    if(currentAudio&&!currentAudio.paused)stopAudio();
-    else if(window._lastReply)speakText(window._lastReply);
+  function toggleSpeak() {
+    if (currentAudio && !currentAudio.paused) stopAudio();
+    else if (window._lastReply) speakText(window._lastReply);
   }
-  function escH(s){
-    return String(s==null?'':s)
-      .replace(/&/g,'&amp;')
-      .replace(/</g,'&lt;')
-      .replace(/>/g,'&gt;')
-      .replace(/"/g,'&quot;')
-      .replace(/'/g,'&#39;');
+
+  function appendChatBubble(role, text, timeStr = '', tagsHtml = '', isErr = false) {
+    const box = document.getElementById('chatBox');
+    const empty = box.querySelector('.empty-state');
+    if (empty) empty.remove();
+    const row = document.createElement('div');
+    row.className = 'msg-row ' + (role === 'user' ? 'user' : 'assistant');
+    const name = role === 'user' ? 'You' : (window._assistantName || 'Jarvis');
+    const timePart = timeStr ? `<span class="msg-time">${escH(timeStr)}</span>` : '';
+    row.innerHTML = `<div class="msg-meta"><span>${escH(name)}</span>${timePart}${tagsHtml}</div><div class="msg-bubble${isErr ? ' error' : ''}">${escH(text)}</div>`;
+    if (role !== 'user' && !isErr && text) {
+      const actions = document.createElement('div');
+      actions.className = 'msg-actions';
+      const pb = document.createElement('button');
+      pb.className = 'btn btn-ghost btn-xs';
+      pb.textContent = 'Listen';
+      pb.onclick = () => speakText(text);
+      actions.appendChild(pb);
+      row.appendChild(actions);
+    }
+    box.appendChild(row);
+    box.scrollTop = box.scrollHeight;
+    return row;
   }
-  async function sendTest(){
-    const inp=document.getElementById('testInput');
-    const box=document.getElementById('chatBox');
-    const txt=inp.value.trim();if(!txt)return;
-    box.innerHTML+=`<div class="msg-row"><div class="msg-role user">You</div><div class="msg-bubble">${escH(txt)}</div></div>`;
-    const tid='t'+Date.now();
-    box.innerHTML+=`<div class="msg-row" id="${tid}"><div class="msg-role assistant">Jarvis</div><div class="msg-bubble typing">Thinking...</div></div>`;
-    box.scrollTop=box.scrollHeight;
-    document.getElementById('speakBtn').style.display='none';
-    inp.value='';
-    try{
-      const res=await apiFetch('/api/test-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt})});
-      const te=document.getElementById(tid);if(te)te.remove();
-      if(res.error){
-        box.innerHTML+=`<div class="msg-row"><div class="msg-role assistant">Jarvis</div><div class="msg-bubble" style="color:var(--red)">Error: ${escH(res.error)}</div></div>`;
-      }else{
-        let iotTags='';
-        if(res.iot&&res.iot.length>0){
-          for(const rawItem of res.iot){
-            try{
-              const c=JSON.parse(rawItem);
-              if(c.action==='led')iotTags+=`<span style="font-size:11px;color:var(--green);margin-left:8px">💡 Light ${escH(String(c.state).toUpperCase())}</span>`;
-              else if(c.action==='volume')iotTags+=`<span style="font-size:11px;color:var(--blue);margin-left:8px">🔊 Vol ${escH(c.level)}%</span>`;
-              else if(c.action==='play_http')iotTags+=`<span style="font-size:11px;color:var(--red);margin-left:8px">🎵 ${escH(c.title)}</span>`;
-            }catch(e){}
+
+  function quickAsk(text) {
+    document.getElementById('testInput').value = text;
+    sendTest();
+  }
+
+  async function sendTest() {
+    const inp = document.getElementById('testInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const txt = inp.value.trim();
+    if (!txt) return;
+
+    const nowT = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    appendChatBubble('user', txt, nowT);
+    inp.value = '';
+    sendBtn.disabled = true;
+    document.getElementById('speakBtn').style.display = 'none';
+
+    const box = document.getElementById('chatBox');
+    const typingRow = document.createElement('div');
+    typingRow.className = 'msg-row assistant';
+    typingRow.innerHTML = `<div class="msg-meta"><span>${escH(window._assistantName || 'Jarvis')}</span></div><div class="msg-bubble"><span class="typing-dots"><span></span><span></span><span></span></span></div>`;
+    box.appendChild(typingRow);
+    box.scrollTop = box.scrollHeight;
+
+    try {
+      const res = await apiFetch('/api/test-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: txt })
+      });
+      typingRow.remove();
+      if (res.error) {
+        appendChatBubble('assistant', 'Error: ' + res.error, '', '', true);
+        toast(res.error, 'err');
+      } else {
+        let tags = '';
+        if (res.iot && res.iot.length > 0) {
+          for (const rawItem of res.iot) {
+            try {
+              const c = JSON.parse(rawItem);
+              if (c.action === 'led') tags += `<span class="tag tag-green">LED ${escH(String(c.state).toUpperCase())}</span>`;
+              else if (c.action === 'volume') tags += `<span class="tag tag-blue">Vol ${escH(c.level)}%</span>`;
+              else if (c.action === 'play_http') tags += `<span class="tag tag-peach">${escH(c.title)}</span>`;
+            } catch (e) {}
           }
         }
-        box.innerHTML+=`<div class="msg-row"><div class="msg-role assistant">Jarvis ${iotTags}</div><div class="msg-bubble">${escH(res.reply)}</div></div>`;
-        window._lastReply=res.reply;
-        document.getElementById('speakBtn').style.display='inline-flex';
-        if(document.getElementById('autoSpeak').checked)speakText(res.reply);
+        appendChatBubble('assistant', res.reply, nowT, tags);
+        window._lastReply = res.reply;
+        document.getElementById('speakBtn').style.display = 'inline-flex';
+        if (document.getElementById('autoSpeak').checked) speakText(res.reply);
       }
-    }catch(e){
-      const te=document.getElementById(tid);if(te)te.remove();
-      box.innerHTML+=`<div class="msg-row"><div class="msg-role assistant">Jarvis</div><div class="msg-bubble" style="color:var(--red)">Error: ${escH(e.message)}</div></div>`;
+    } catch (e) {
+      typingRow.remove();
+      appendChatBubble('assistant', 'Error: ' + e.message, '', '', true);
+      toast(e.message, 'err');
+    } finally {
+      sendBtn.disabled = false;
+      load();
     }
-    box.scrollTop=box.scrollHeight;
-    load();
   }
-  async function saveSettings(){
-    await apiFetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,city:document.getElementById('city').value,prompt:document.getElementById('prompt').value,voice:document.getElementById('voice').value})});
-    const m=document.getElementById('saveMsg');m.style.display='block';setTimeout(()=>m.style.display='none',2500);
+
+  async function saveSettings() {
+    try {
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: document.getElementById('name').value,
+          city: document.getElementById('city').value,
+          prompt: document.getElementById('prompt').value,
+          voice: document.getElementById('voice').value
+        })
+      });
+      toast('Settings saved successfully', 'ok');
+      load();
+    } catch (e) { toast(e.message, 'err'); }
   }
-  async function addMem(){
-    const inp=document.getElementById('memInput');
-    const f=inp.value.trim();if(!f)return;
-    inp.value='';
-    await apiFetch('/api/memory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fact:f})});
-    load();
+
+  async function addMem() {
+    const inp = document.getElementById('memInput');
+    const f = inp.value.trim();
+    if (!f) return;
+    inp.value = '';
+    try {
+      await apiFetch('/api/memory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fact: f })
+      });
+      toast('Memory saved', 'ok');
+      load();
+    } catch (e) { toast(e.message, 'err'); }
   }
-  async function delMem(id){
-    await apiFetch('/api/memory/'+encodeURIComponent(id),{method:'DELETE'});
-    load();
+
+  async function delMem(id) {
+    try {
+      await apiFetch('/api/memory/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast('Memory removed', 'ok');
+      load();
+    } catch (e) { toast(e.message, 'err'); }
   }
-  async function ledCtrl(s){await apiFetch('/api/led/'+encodeURIComponent(s),{method:'POST'});}
-  async function playMusic(presetQ,kind){
-    const inp=document.getElementById('musicQuery');
-    const q=(presetQ!==undefined?presetQ:inp.value).trim();
-    if(!q)return;
-    const st=document.getElementById('musicStatus');
-    st.style.color='var(--dim)';st.textContent='Searching & starting HTTP stream...';
-    try{
-      const res=await apiFetch('/api/music/play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,kind:kind||'auto'})});
-      if(res.ok){st.style.color='var(--green)';st.textContent='▶ Streaming: '+res.info;}
-      else{st.style.color='var(--red)';st.textContent='Error: '+(res.info||'Failed');}
-    }catch(e){
-      st.style.color='var(--red)';st.textContent='Error: '+e.message;
+
+  async function ledCtrl(s) {
+    try {
+      const r = await apiFetch('/api/led/' + encodeURIComponent(s), { method: 'POST' });
+      if (r.ok) toast('LED turned ' + s.toUpperCase(), 'ok');
+      else toast(r.error || 'ESP32 offline', 'err');
+    } catch (e) { toast(e.message, 'err'); }
+  }
+
+  async function playMusic(presetQ, kind) {
+    const inp = document.getElementById('musicQuery');
+    const q = (presetQ !== undefined ? presetQ : inp.value).trim();
+    if (!q) return;
+    const st = document.getElementById('musicStatus');
+    st.style.color = 'var(--text-dim)';
+    st.textContent = 'Searching & starting HTTP stream...';
+    try {
+      const res = await apiFetch('/api/music/play', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q, kind: kind || 'auto' })
+      });
+      if (res.ok) {
+        st.style.color = 'var(--green)';
+        st.textContent = 'Streaming: ' + res.info;
+        toast('Started: ' + res.info, 'ok');
+      } else {
+        st.style.color = 'var(--danger)';
+        st.textContent = res.info || 'Failed to start stream';
+        toast(res.info || 'Stream failed', 'err');
+      }
+    } catch (e) {
+      st.style.color = 'var(--danger)';
+      st.textContent = 'Error: ' + e.message;
+      toast(e.message, 'err');
     }
     load();
   }
-  async function stopMusic(){
-    await apiFetch('/api/music/stop',{method:'POST'});
-    const st=document.getElementById('musicStatus');
-    if(st){st.style.color='var(--dim)';st.textContent='Stopped.';}
-    load();
+
+  async function stopMusic() {
+    try {
+      await apiFetch('/api/music/stop', { method: 'POST' });
+      const st = document.getElementById('musicStatus');
+      if (st) { st.style.color = 'var(--text-dim)'; st.textContent = 'Playback stopped.'; }
+      toast('Music stopped', 'ok');
+      load();
+    } catch (e) { toast(e.message, 'err'); }
   }
-  async function setVolume(v){
-    v=Math.max(0,Math.min(100,parseInt(v)||0));
-    document.getElementById('volSlider').value=v;
-    document.getElementById('volVal').textContent=v+'%';
-    await apiFetch('/api/volume/'+v,{method:'POST'});
+
+  async function setVolume(v) {
+    v = Math.max(0, Math.min(100, parseInt(v, 10) || 0));
+    document.getElementById('volSlider').value = v;
+    document.getElementById('volVal').textContent = v + '%';
+    document.getElementById('kpiVol').textContent = v + '%';
+    document.getElementById('sideVol').textContent = v + '%';
+    try {
+      await apiFetch('/api/volume/' + v, { method: 'POST' });
+      toast('Volume set to ' + v + '%', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
   }
-  async function clearMem(){await apiFetch('/api/clear',{method:'POST'});load();}
-  async function load(){
-    let r;
-    try{
-      r=await apiFetch('/api/state');
-    }catch(e){
+
+  async function clearMem() {
+    if (!confirm('Delete all saved conversation history from the database?')) return;
+    try {
+      await apiFetch('/api/clear', { method: 'POST' });
+      toast('Conversation history cleared', 'ok');
+      load();
+    } catch (e) { toast(e.message, 'err'); }
+  }
+
+  let _historyCache = [];
+  function renderHistory() {
+    const hl = document.getElementById('historyList');
+    if (!hl) return;
+    const q = (document.getElementById('histFilter')?.value || '').trim().toLowerCase();
+    const rows = q ? _historyCache.filter(m => String(m.content || '').toLowerCase().includes(q) || String(m.role || '').toLowerCase().includes(q)) : _historyCache;
+    if (!rows.length) {
+      hl.innerHTML = `<div style="color:var(--text-dim);font-size:13px;padding:12px 0">${q ? 'No messages match your filter.' : 'No conversation history yet.'}</div>`;
       return;
     }
-    const conn=r.connected;
-    const b=document.getElementById('espBadge');
-    b.textContent=conn?'ESP32 Online':'ESP32 Offline';b.className='badge '+(conn?'online':'offline');
-    const isMongo=(r.db_backend==='mongodb');
-    const dbB=document.getElementById('dbBadge');
-    if(dbB){dbB.textContent=isMongo?'MongoDB Atlas':'Local SQLite';dbB.className='badge '+(isMongo?'online':'offline');}
-    const dbN=document.getElementById('dbNote');
-    if(dbN){dbN.textContent=isMongo?'Permanently synced with MongoDB Atlas (last 50 messages shown)':'Using local SQLite (set MONGODB_URI on Render for persistent storage)';}
-    document.getElementById('espDot').style.color=conn?'var(--green)':'var(--red)';
-    const es=document.getElementById('esp32Status');
-    if(es){es.textContent=conn?'🟢 Connected':'🔴 Disconnected';es.style.color=conn?'var(--green)':'var(--red)';}
-    if(!window.loadedOnce){
-      document.getElementById('name').value=r.settings.name||'Jarvis';
-      if(document.getElementById('city'))document.getElementById('city').value=r.settings.city||'Indore';
-      document.getElementById('prompt').value=r.settings.prompt||'';
-      document.getElementById('voice').value=r.settings.voice||'hi-IN-SwaraNeural';
-      window.loadedOnce=true;
+    hl.innerHTML = rows.slice().reverse().map(m => {
+      const cls = m.role === 'user' ? 'user' : 'assistant';
+      const label = cls === 'user' ? 'You' : (window._assistantName || 'Jarvis');
+      return `<div class="hist-item ${cls}"><div class="hist-head"><span class="hist-role">${escH(label)}</span><span class="hist-time">${escH(m.timestamp || '')}</span></div><div>${escH(m.content)}</div></div>`;
+    }).join('');
+  }
+
+  function setBadge(el, text, mode) {
+    if (!el) return;
+    el.className = 'badge ' + mode;
+    const dotCls = mode === 'online' ? 'dot green' + (el.id === 'espBadge' ? ' pulse' : '') : 'dot orange';
+    el.innerHTML = `<span class="${dotCls}"></span><span>${escH(text)}</span>`;
+  }
+
+  async function load() {
+    let r;
+    try { r = await apiFetch('/api/state'); } catch (e) { return; }
+
+    const s = r.settings || {};
+    const aName = (s.name || 'Jarvis').trim();
+    window._assistantName = aName;
+    document.getElementById('brandName').textContent = aName.toUpperCase();
+    document.getElementById('chatName').textContent = aName;
+    document.getElementById('chatAvatar').textContent = (aName[0] || 'J').toUpperCase();
+
+    const vInfo = VOICE_LABELS[s.voice] || { short: 'Default', full: s.voice || 'Edge-TTS' };
+    document.getElementById('sideVoice').textContent = vInfo.short;
+    document.getElementById('chatVoiceSub').textContent = vInfo.full;
+
+    const conn = !!r.connected;
+    setBadge(document.getElementById('espBadge'), conn ? 'ESP32 Online' : 'ESP32 Offline', conn ? 'online' : 'offline');
+    document.getElementById('espDot').className = 'dot ' + (conn ? 'green pulse' : 'orange');
+    document.getElementById('sideEsp').textContent = conn ? 'Online' : 'Offline';
+    document.getElementById('kpiEsp').textContent = conn ? 'Online' : 'Offline';
+    document.getElementById('kpiEsp').style.color = conn ? 'var(--green)' : 'var(--danger)';
+    const es = document.getElementById('esp32Status');
+    if (es) { es.textContent = conn ? 'Connected' : 'Offline'; es.style.color = conn ? 'var(--green)' : 'var(--danger)'; }
+
+    const isMongo = r.db_backend === 'mongodb';
+    setBadge(document.getElementById('dbBadge'), isMongo ? 'MongoDB Atlas' : 'Local SQLite', isMongo ? 'online' : 'warn');
+    document.getElementById('sideDb').textContent = isMongo ? 'MongoDB' : 'SQLite';
+    document.getElementById('kpiDbMeta').textContent = isMongo ? 'MongoDB persistent' : 'Local SQLite';
+    document.getElementById('quotaDbName').textContent = isMongo ? 'MongoDB Atlas' : 'Local SQLite';
+    document.getElementById('quotaDbSub').textContent = isMongo ? 'Cloud-synced persistent storage' : 'Ephemeral on Render free tier';
+    const dbN = document.getElementById('dbNote');
+    if (dbN) dbN.textContent = isMongo ? 'Synced permanently with MongoDB Atlas (showing latest 50 messages)' : 'Using local SQLite (set MONGODB_URI for cloud persistence)';
+
+    if (!window.loadedOnce) {
+      document.getElementById('name').value = s.name || 'Jarvis';
+      document.getElementById('city').value = s.city || 'Indore';
+      document.getElementById('prompt').value = s.prompt || '';
+      document.getElementById('voice').value = s.voice || 'hi-IN-SwaraNeural';
+      if (r.history && r.history.length > 0) {
+        r.history.slice(-8).forEach(m => appendChatBubble(m.role, m.content, m.timestamp || ''));
+      }
+      window.loadedOnce = true;
     }
-    if(r.settings&&r.settings.volume!==undefined){
-      const v=parseInt(r.settings.volume);
-      const sl=document.getElementById('volSlider');
-      if(!isNaN(v)&&sl&&document.activeElement!==sl&&!window._draggingVol){
-        sl.value=v;
-        document.getElementById('volVal').textContent=v+'%';
+
+    if (s.volume !== undefined) {
+      const v = parseInt(s.volume, 10);
+      const sl = document.getElementById('volSlider');
+      if (!isNaN(v)) {
+        document.getElementById('kpiVol').textContent = v + '%';
+        document.getElementById('sideVol').textContent = v + '%';
+        if (sl && document.activeElement !== sl && !window._draggingVol) {
+          sl.value = v;
+          document.getElementById('volVal').textContent = v + '%';
+        }
       }
     }
-    const ml=document.getElementById('memoryList');
-    if(ml){
-      if(r.memories&&r.memories.length>0){
-        ml.innerHTML=r.memories.map(m=>`<div class="iot-row" style="padding:10px 14px;margin-bottom:8px"><div><div style="font-size:13px">${escH(m.fact)}</div><div style="font-size:10px;color:var(--dim);margin-top:2px">${escH(m.created_at||'')}</div></div><button class="btn btn-red btn-sm" onclick="delMem(${Number(m.id)||0})">🗑</button></div>`).join('');
-      }else{ml.innerHTML='<div style="color:var(--dim);font-size:13px">No long-term memories saved yet.</div>';}
+
+    const mems = r.memories || [];
+    document.getElementById('memCount').textContent = mems.length;
+    document.getElementById('kpiMem').textContent = mems.length;
+    const ml = document.getElementById('memoryList');
+    if (ml) {
+      if (mems.length > 0) {
+        ml.innerHTML = mems.map(m =>
+          `<div class="list-row" style="padding:12px 14px;margin-bottom:8px">
+            <div style="min-width:0"><div class="row-title" style="font-size:13.5px;font-weight:600">${escH(m.fact)}</div><div class="row-sub" style="font-size:11px">${escH(m.created_at || '')}</div></div>
+            <button class="btn btn-red btn-xs" onclick="delMem(${Number(m.id) || 0})">Delete</button>
+          </div>`
+        ).join('');
+      } else {
+        ml.innerHTML = '<div style="color:var(--text-dim);font-size:13px;padding:6px 0">No long-term memories saved yet.</div>';
+      }
     }
-    const hl=document.getElementById('historyList');
-    if(hl){
-      if(r.history&&r.history.length>0){
-        hl.innerHTML=r.history.map(m=>{
-          const roleCls=m.role==='user'?'user':'assistant';
-          return `<div class="hist-item"><div class="hist-role ${roleCls}">${escH(String(m.role||'').toUpperCase())} <span class="hist-time">${escH(m.timestamp||'')}</span></div><div>${escH(m.content)}</div></div>`;
-        }).join('');
-      }else{hl.innerHTML='<div style="color:var(--dim);font-size:13px">No history yet.</div>';}
+
+    _historyCache = r.history || [];
+    document.getElementById('histCount').textContent = _historyCache.length;
+    renderHistory();
+
+    const ms = r.music || {};
+    const mt = document.getElementById('musicTitle'), mso = document.getElementById('musicSource'), eq = document.getElementById('eqBars');
+    if (ms.playing) {
+      mt.textContent = ms.title || 'Streaming';
+      mt.style.color = 'var(--green)';
+      mso.textContent = 'Streaming via ' + (ms.source || 'HTTP');
+      eq.classList.add('playing');
+      document.getElementById('kpiMusic').textContent = 'Playing';
+      document.getElementById('kpiMusicSub').textContent = ms.title || 'Active stream';
+    } else {
+      mt.textContent = 'Nothing playing';
+      mt.style.color = 'var(--text)';
+      mso.textContent = 'Idle — pick a station or search a song below';
+      eq.classList.remove('playing');
+      document.getElementById('kpiMusic').textContent = 'Idle';
+      document.getElementById('kpiMusicSub').textContent = 'Radio & songs ready';
     }
-    const ms=r.music||{};
-    const mt=document.getElementById('musicTitle'),mso=document.getElementById('musicSource');
-    if(mt&&mso){
-      if(ms.playing){mt.textContent='🎵 '+(ms.title||'Playing');mt.style.color='var(--green)';mso.textContent='HTTP Stream via '+(ms.source||'');}
-      else{mt.textContent='Nothing playing';mt.style.color='var(--text)';mso.textContent='Idle';}
-    }
-    const rl=r.rate_limit||{};
-    if(rl.req_remaining!=null){
-      const rr=parseInt(rl.req_remaining)||0,rl2=parseInt(rl.req_limit)||1;
-      const tr=parseInt(rl.tok_remaining)||0,tl=parseInt(rl.tok_limit)||1;
-      const rP=Math.round(rr/rl2*100),tP=Math.round(tr/tl*100);
-      const rC=rP>50?'var(--green)':rP>20?'var(--yellow)':'var(--red)';
-      const tC=tP>50?'var(--blue)':tP>20?'var(--yellow)':'var(--red)';
-      document.getElementById('reqRem').textContent=rr.toLocaleString();document.getElementById('reqRem').style.color=rC;
-      document.getElementById('reqLim').textContent=`of ${rl2.toLocaleString()} | Reset: ${rl.req_reset||'—'}`;
-      document.getElementById('reqBar').style.cssText=`width:${rP}%;background:${rC}`;
-      document.getElementById('tokRem').textContent=tr.toLocaleString();document.getElementById('tokRem').style.color=tC;
-      document.getElementById('tokLim').textContent=`of ${tl.toLocaleString()} | Reset: ${rl.tok_reset||'—'}`;
-      document.getElementById('tokBar').style.cssText=`width:${tP}%;background:${tC}`;
-      document.getElementById('quotaNote').textContent='';
-      const mn=document.getElementById('modelName');if(mn)mn.textContent=rl.model||'—';
+
+    const rl = r.rate_limit || {};
+    if (rl.req_remaining != null) {
+      const rr = parseInt(rl.req_remaining, 10) || 0, rl2 = parseInt(rl.req_limit, 10) || 1;
+      const tr = parseInt(rl.tok_remaining, 10) || 0, tl = parseInt(rl.tok_limit, 10) || 1;
+      const rP = Math.max(0, Math.min(100, Math.round(rr / rl2 * 100)));
+      const tP = Math.max(0, Math.min(100, Math.round(tr / tl * 100)));
+      const rC = rP > 50 ? 'var(--green)' : rP > 20 ? 'var(--warn)' : 'var(--danger)';
+      const tC = tP > 50 ? 'var(--powder-deep)' : tP > 20 ? 'var(--warn)' : 'var(--danger)';
+      document.getElementById('reqRem').textContent = rr.toLocaleString();
+      document.getElementById('reqRem').style.color = rC;
+      document.getElementById('reqLim').textContent = `of ${rl2.toLocaleString()} · Reset: ${rl.req_reset || '—'}`;
+      document.getElementById('reqBar').style.cssText = `width:${rP}%;background:${rC}`;
+      document.getElementById('tokRem').textContent = tr.toLocaleString();
+      document.getElementById('tokRem').style.color = tC;
+      document.getElementById('tokLim').textContent = `of ${tl.toLocaleString()} · Reset: ${rl.tok_reset || '—'}`;
+      document.getElementById('tokBar').style.cssText = `width:${tP}%;background:${tC}`;
+      document.getElementById('quotaNote').textContent = '';
+      document.getElementById('modelName').textContent = rl.model || '—';
     }
   }
+
   load();
-  setInterval(()=>{if(!document.hidden)load();},4000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
+  setInterval(() => { if (!document.hidden) load(); }, 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 </script>
 </body>
 </html>
