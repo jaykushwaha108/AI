@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jarvis AI — Console</title>
+<style>
+  :root {
+    --bg:      #E9E8F8;
+    --surface: rgba(255, 255, 255, 0.72);
+    --panel:   rgba(255, 255, 255, 0.88);
+    --border:  #D7DCF0;
+    --red:     #4E85D4;
+    --peach:   #F5B69E;
+    --powder:  #8DB9F0;
+    --silver:  #475569;
+    --dim:     #6C7593;
+    --text:    #1A2138;
+    --green:   #15803D;
+    --blue:    #3B76C8;
+    --yellow:  #D97706;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:linear-gradient(135deg,#E9E8F8 0%,#DCE8FA 52%,#F9E4DC 100%);color:var(--text)}
+  .shell{display:flex;height:100vh;overflow:hidden}
+  .sidebar{width:220px;background:rgba(245,244,252,0.82);backdrop-filter:blur(14px);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
+  .main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+  .topbar{height:56px;background:rgba(255,255,255,0.68);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 24px;gap:12px;flex-shrink:0}
+  .content{flex:1;overflow-y:auto;padding:24px}
+  .page{display:none}
+  .page.active{display:block}
+  .logo{padding:20px 18px 14px;border-bottom:1px solid var(--border)}
+  .logo-title{font-size:19px;font-weight:800;background:linear-gradient(90deg,#4E85D4,#E08263);-webkit-background-clip:text;-webkit-text-fill-color:transparent;letter-spacing:2px}
+  .logo-sub{font-size:10px;color:var(--dim);letter-spacing:3px;margin-top:2px;text-transform:uppercase}
+  .nav{flex:1;padding:10px 0}
+  .nav-item{display:flex;align-items:center;gap:10px;padding:11px 18px;cursor:pointer;font-size:13px;color:var(--dim);transition:all .15s;border-left:3px solid transparent;border-radius:0 10px 10px 0;margin-right:10px}
+  .nav-item:hover{color:var(--text);background:rgba(141,185,240,0.18)}
+  .nav-item.active{color:#1A2138;border-left-color:#4E85D4;background:linear-gradient(90deg,rgba(141,185,240,0.32),rgba(245,182,158,0.22));font-weight:700}
+  .nav-icon{font-size:16px;width:20px;text-align:center}
+  .sidebar-footer{padding:14px 18px;border-top:1px solid var(--border)}
+  .topbar-title{font-size:16px;font-weight:700;flex:1;color:var(--text)}
+  .badge{display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.4px}
+  .badge::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+  .badge.online{background:#DCFCE7;color:#15803D;border:1px solid #BBF7D0}
+  .badge.offline{background:#FDE8E1;color:#C2410C;border:1px solid var(--peach)}
+  .card{background:var(--panel);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,0.9);border-radius:16px;padding:20px;margin-bottom:18px;box-shadow:0 8px 24px rgba(45,62,108,0.06)}
+  .card-title{font-size:11px;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:14px}
+  .chat-messages{min-height:260px;max-height:420px;overflow-y:auto;background:#F4F3FC;border-radius:12px;padding:14px;margin-bottom:14px;border:1px solid var(--border)}
+  .msg-row{margin-bottom:14px}
+  .msg-role{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
+  .msg-role.user{color:#3B76C8}
+  .msg-role.assistant{color:#C86446}
+  .msg-bubble{background:#FFFFFF;border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.6;border:1px solid var(--border);box-shadow:0 2px 6px rgba(30,40,70,0.04)}
+  .msg-bubble.typing{color:var(--dim);font-style:italic}
+  .input-row{display:flex;gap:10px;align-items:center}
+  .input-row input{flex:1;background:#FFFFFF;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:11px 14px;font-size:14px;outline:none;transition:border .15s,box-shadow .15s}
+  .input-row input:focus{border-color:var(--powder);box-shadow:0 0 0 3px rgba(141,185,240,0.28)}
+  .input-row input::placeholder{color:#949DB8}
+  .btn{display:inline-flex;align-items:center;gap:6px;padding:10px 18px;border:none;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;transition:transform .1s,opacity .15s;letter-spacing:.2px}
+  .btn:hover{opacity:.92;transform:translateY(-1px)}
+  .btn-primary{background:linear-gradient(135deg,#8DB9F0,#5B92DE);color:#FFFFFF;box-shadow:0 4px 12px rgba(91,146,222,0.28)}
+  .btn-ghost{background:#EEF0FB;color:#334155;border:1px solid var(--border)}
+  .btn-green{background:#DCFCE7;color:#15803D;border:1px solid #86EFAC}
+  .btn-red{background:linear-gradient(135deg,#F5B69E,#EA9374);color:#4A1D12;border:1px solid #EE9F82}
+  .btn-purple{background:#E9E8F8;color:#4E85D4;border:1px solid var(--powder)}
+  .btn-stop-audio{background:linear-gradient(135deg,#F5B69E,#EA9374);color:#4A1D12;border:1px solid #EE9F82}
+  .btn-sm{padding:6px 12px;font-size:12px}
+  .form-group{margin-bottom:16px}
+  .form-label{font-size:11px;color:var(--dim);font-weight:600;letter-spacing:1px;text-transform:uppercase;display:block;margin-bottom:6px}
+  .form-input,.form-select,.form-textarea{width:100%;background:#FFFFFF;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:10px 14px;font-size:13px;outline:none;transition:border .15s}
+  .form-input:focus,.form-select:focus,.form-textarea:focus{border-color:var(--powder);box-shadow:0 0 0 3px rgba(141,185,240,0.24)}
+  .form-textarea{resize:vertical;min-height:90px}
+  .form-select option{background:#FFFFFF;color:var(--text)}
+  .btn-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+  .stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .stat-card{background:#F5F4FC;border:1px solid var(--border);border-radius:12px;padding:16px}
+  .stat-label{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:1px}
+  .stat-val{font-size:32px;font-weight:800;margin:6px 0 2px}
+  .stat-sub{font-size:11px;color:var(--dim)}
+  .bar-track{height:6px;background:#E2E5F3;border-radius:4px;margin-top:10px;overflow:hidden}
+  .bar-fill{height:100%;border-radius:4px;transition:width .6s,background .3s}
+  .hist-item{padding:10px 14px;background:#F7F6FD;border-radius:10px;margin-bottom:8px;border:1px solid var(--border);font-size:13px;line-height:1.5}
+  .hist-role{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:3px}
+  .hist-role.user{color:#3B76C8}
+  .hist-role.assistant{color:#C86446}
+  .hist-time{font-size:10px;color:var(--dim);float:right}
+  .iot-row{display:flex;align-items:center;justify-content:space-between;background:#F6F5FD;border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-bottom:12px}
+  .voice-bar{display:flex;align-items:center;gap:10px;padding:8px 0}
+  ::-webkit-scrollbar{width:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#C8D0E8;border-radius:4px}
+  @media(max-width:600px){
+    .sidebar{width:56px}
+    .nav-label,.logo-sub,.logo-title,.sidebar-footer{display:none}
+    .nav-item{justify-content:center;padding:12px;margin-right:0}
+    .stat-grid{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-title">JARVIS</div>
+      <div class="logo-sub">AI Console v2</div>
+    </div>
+    <nav class="nav">
+      <div class="nav-item active" onclick="showPage('chat',this)"><span class="nav-icon">💬</span><span class="nav-label">Chat</span></div>
+      <div class="nav-item" onclick="showPage('settings',this)"><span class="nav-icon">⚙️</span><span class="nav-label">Settings</span></div>
+      <div class="nav-item" onclick="showPage('history',this)"><span class="nav-icon">📜</span><span class="nav-label">History</span></div>
+      <div class="nav-item" onclick="showPage('memory',this)"><span class="nav-icon">🧠</span><span class="nav-label">Memory</span></div>
+      <div class="nav-item" onclick="showPage('iot',this)"><span class="nav-icon">💡</span><span class="nav-label">IoT / LED</span></div>
+      <div class="nav-item" onclick="showPage('music',this)"><span class="nav-icon">🎵</span><span class="nav-label">Music</span></div>
+      <div class="nav-item" onclick="showPage('quota',this)"><span class="nav-icon">📊</span><span class="nav-label">API Quota</span></div>
+    </nav>
+    <div class="sidebar-footer" style="font-size:11px;color:var(--dim)">ESP32 &nbsp;<span id="espDot">●</span></div>
+  </aside>
+  <div class="main">
+    <div class="topbar">
+      <span class="topbar-title" id="pageTitle">Chat</span>
+      <button class="btn btn-ghost btn-sm" id="authBtn" onclick="promptToken()" style="display:none">🔑 Set API Token</button>
+      <span id="dbBadge" class="badge offline">DB: —</span>
+      <span id="espBadge" class="badge offline">ESP32 Offline</span>
+    </div>
+    <div class="content">
+
+      <!-- CHAT -->
+      <div class="page active" id="page-chat">
+        <div class="card">
+          <div class="card-title">AI Response</div>
+          <div class="chat-messages" id="chatBox">
+            <div class="msg-row">
+              <div class="msg-role assistant">Jarvis</div>
+              <div class="msg-bubble typing">Jarvis's reply will appear here...</div>
+            </div>
+          </div>
+          <div class="voice-bar">
+            <button class="btn btn-purple btn-sm" id="speakBtn" onclick="toggleSpeak()" style="display:none">🔊 Play</button>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--dim)">
+              <input type="checkbox" id="autoSpeak" checked style="accent-color:var(--red)"> Auto Voice
+            </label>
+          </div>
+          <div class="input-row">
+            <input id="testInput" placeholder="Ask Jarvis anything..." onkeydown="if(event.key==='Enter') sendTest()">
+            <button class="btn btn-primary" onclick="sendTest()">Send ➤</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SETTINGS -->
+      <div class="page" id="page-settings">
+        <div class="card">
+          <div class="card-title">Assistant Identity</div>
+          <div class="form-group">
+            <label class="form-label">Assistant Name</label>
+            <input class="form-input" id="name" placeholder="Jarvis">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Default Weather City</label>
+            <input class="form-input" id="city" placeholder="Indore">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Personality / System Prompt</label>
+            <textarea class="form-textarea" id="prompt" rows="5"></textarea>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Voice Engine</div>
+          <div class="form-group">
+            <label class="form-label">TTS Voice (Edge-TTS)</label>
+            <select class="form-select" id="voice">
+              <option value="hi-IN-SwaraNeural">🇮🇳 Hindi Female — Swara</option>
+              <option value="hi-IN-MadhurNeural">🇮🇳 Hindi Male — Madhur</option>
+              <option value="en-IN-NeerjaNeural">🇮🇳 English Female — Neerja</option>
+              <option value="en-IN-PrabhatNeural">🇮🇳 English Male — Prabhat</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" onclick="saveSettings()">💾 Save Changes</button>
+          </div>
+          <div id="saveMsg" style="margin-top:10px;font-size:12px;color:var(--green);display:none">✓ Settings saved!</div>
+        </div>
+      </div>
+
+      <!-- HISTORY -->
+      <div class="page" id="page-history">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+            <div>
+              <span class="card-title" style="margin-bottom:0">Conversation History</span>
+              <div id="dbNote" style="font-size:11px;color:var(--dim);margin-top:3px">Checking database...</div>
+            </div>
+            <button class="btn btn-red btn-sm" onclick="clearMem()">🗑 Clear All</button>
+          </div>
+          <div id="historyList"><div style="color:var(--dim);font-size:13px">No history yet.</div></div>
+        </div>
+      </div>
+
+      <!-- MEMORY -->
+      <div class="page" id="page-memory">
+        <div class="card">
+          <div class="card-title">Add Long-Term Memory</div>
+          <div class="input-row">
+            <input id="memInput" placeholder="e.g. My name is Jay / I like coffee..." onkeydown="if(event.key==='Enter') addMem()">
+            <button class="btn btn-primary" onclick="addMem()">💾 Save</button>
+          </div>
+          <div style="margin-top:8px;font-size:11px;color:var(--dim)">Jarvis will remember these facts even after ESP32 is turned off and on.</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Saved Memories</div>
+          <div id="memoryList"><div style="color:var(--dim);font-size:13px">No long-term memories saved yet.</div></div>
+        </div>
+      </div>
+
+      <!-- IOT -->
+      <div class="page" id="page-iot">
+        <div class="card">
+          <div class="card-title">IoT Device Control</div>
+          <div class="iot-row">
+            <div>
+              <div style="font-size:14px;font-weight:600">💡 Room LED / Light</div>
+              <div style="font-size:11px;color:var(--dim);margin-top:2px">ESP32 GPIO controlled</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-green btn-sm" onclick="ledCtrl('on')">ON</button>
+              <button class="btn btn-red btn-sm" onclick="ledCtrl('off')">OFF</button>
+            </div>
+          </div>
+          <div class="iot-row" style="flex-direction:column;align-items:stretch;gap:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div>
+                <div style="font-size:14px;font-weight:600">🔊 Speaker Volume</div>
+                <div style="font-size:11px;color:var(--dim);margin-top:2px">ESP32 I2S Amplifier (0% – 100%)</div>
+              </div>
+              <span id="volVal" style="font-size:18px;font-weight:800;color:var(--red)">80%</span>
+            </div>
+            <input type="range" id="volSlider" min="0" max="100" value="80" style="width:100%;accent-color:var(--red);cursor:pointer" onpointerdown="window._draggingVol=true" onpointerup="window._draggingVol=false" oninput="document.getElementById('volVal').textContent=this.value+'%'" onchange="window._draggingVol=false;setVolume(this.value)">
+            <div class="btn-row">
+              <button class="btn btn-ghost btn-sm" onclick="setVolume(0)">🔇 Mute</button>
+              <button class="btn btn-ghost btn-sm" onclick="setVolume(25)">🔉 Low (25%)</button>
+              <button class="btn btn-ghost btn-sm" onclick="setVolume(55)">🔊 Med (55%)</button>
+              <button class="btn btn-ghost btn-sm" onclick="setVolume(85)">📢 High (85%)</button>
+              <button class="btn btn-ghost btn-sm" onclick="setVolume(100)">🔥 Max (100%)</button>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Voice Command Examples</div>
+          <div style="font-size:13px;color:var(--dim);line-height:2.2">
+            🎙 <b style="color:var(--text)">"Turn on the light"</b> / <b style="color:var(--text)">"Turn off the light"</b><br>
+            🎙 <b style="color:var(--text)">"Set volume high"</b> / <b style="color:var(--text)">"Set volume low"</b><br>
+            🎙 <b style="color:var(--text)">"Set volume medium"</b> / <b style="color:var(--text)">"Set volume to 40%"</b><br>
+            🎙 <b style="color:var(--text)">"Increase volume"</b> / <b style="color:var(--text)">"Mute speaker"</b>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">ESP32 Connection</div>
+          <div id="esp32Status" style="font-size:24px;font-weight:800;color:var(--dim)">—</div>
+          <div style="font-size:11px;color:var(--dim);margin-top:4px">WebSocket status</div>
+        </div>
+      </div>
+
+      <!-- MUSIC -->
+      <div class="page" id="page-music">
+        <div class="card">
+          <div class="card-title">Now Playing on ESP32</div>
+          <div class="iot-row" style="margin-bottom:0">
+            <div>
+              <div id="musicTitle" style="font-size:15px;font-weight:700;color:var(--text)">Nothing playing</div>
+              <div id="musicSource" style="font-size:11px;color:var(--dim);margin-top:3px">Idle</div>
+            </div>
+            <button class="btn btn-red btn-sm" onclick="stopMusic()">⏹ Stop</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Play Any Song or URL</div>
+          <div class="input-row">
+            <input id="musicQuery" placeholder="Enter song name (e.g. Kesariya, Tum Hi Ho) or MP3 URL..." onkeydown="if(event.key==='Enter') playMusic()">
+            <button class="btn btn-primary" onclick="playMusic()">▶ Play</button>
+          </div>
+          <div id="musicStatus" style="margin-top:10px;font-size:12px;color:var(--dim)"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Live Radio &amp; Ambient Presets</div>
+          <div class="btn-row">
+            <button class="btn btn-ghost" onclick="playMusic('lofi','radio')">🎧 Lo-Fi Beats</button>
+            <button class="btn btn-ghost" onclick="playMusic('hindi radio','radio')">🇮🇳 Hindi Radio</button>
+            <button class="btn btn-ghost" onclick="playMusic('rain','radio')">🌧️ Rain / Ambient</button>
+            <button class="btn btn-ghost" onclick="playMusic('chill','radio')">🎶 Indie Chill</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- QUOTA -->
+      <div class="page" id="page-quota">
+        <div class="card">
+          <div class="card-title">Groq API Usage</div>
+          <div class="stat-grid">
+            <div class="stat-card">
+              <div class="stat-label">Requests Remaining</div>
+              <div class="stat-val" id="reqRem" style="color:var(--green)">—</div>
+              <div class="stat-sub" id="reqLim">of — | Reset: —</div>
+              <div class="bar-track"><div class="bar-fill" id="reqBar" style="width:0%;background:var(--green)"></div></div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Tokens Remaining</div>
+              <div class="stat-val" id="tokRem" style="color:var(--blue)">—</div>
+              <div class="stat-sub" id="tokLim">of — | Reset: —</div>
+              <div class="bar-track"><div class="bar-fill" id="tokBar" style="width:0%;background:var(--blue)"></div></div>
+            </div>
+          </div>
+          <div style="margin-top:14px;font-size:12px;color:var(--dim)" id="quotaNote">Send a message first to see quota data.</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Active Model</div>
+          <div id="modelName" style="font-size:18px;font-weight:700;color:var(--silver)">—</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+<script>
+  const urlTok=new URLSearchParams(location.search).get('token');
+  if(urlTok)localStorage.setItem('jarvis_token',urlTok);
+  function getToken(){return localStorage.getItem('jarvis_token')||'';}
+  function promptToken(){
+    const t=prompt('Enter Jarvis API Token:',getToken());
+    if(t!==null){localStorage.setItem('jarvis_token',t.trim());load();}
+  }
+  async function apiFetch(url,opts={}){
+    const headers=Object.assign({},opts.headers||{});
+    const tok=getToken();
+    if(tok)headers['Authorization']='Bearer '+tok;
+    const res=await fetch(url,Object.assign({},opts,{headers}));
+    const ab=document.getElementById('authBtn');
+    if(res.status===401){
+      if(ab)ab.style.display='inline-flex';
+      throw new Error('Unauthorized (click Set API Token)');
+    }
+    if(ab&&tok)ab.style.display='none';
+    if(!res.ok){
+      let errMsg='HTTP '+res.status;
+      try{const ej=await res.json();errMsg=ej.detail||ej.error||errMsg;}catch(e){}
+      throw new Error(errMsg);
+    }
+    return res.json();
+  }
+  function showPage(id,navEl){
+    document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+    document.getElementById('page-'+id).classList.add('active');
+    document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
+    if(navEl)navEl.classList.add('active');
+    const t={chat:'Chat',settings:'Settings',history:'History',memory:'Long-Term Memory',iot:'IoT / LED',music:'Music & Radio',quota:'API Quota'};
+    document.getElementById('pageTitle').textContent=t[id]||id;
+    if(id==='history'||id==='memory'||id==='quota')load();
+  }
+  let currentAudio=null,audioStopped=false;
+  function setSpeakBtnPlaying(playing){
+    const b=document.getElementById('speakBtn');
+    if(!b)return;
+    b.classList.remove('btn-purple','btn-stop-audio');
+    if(playing){b.textContent='⏹ Stop';b.classList.add('btn-stop-audio');}
+    else{b.textContent='🔊 Play';b.classList.add('btn-purple');}
+  }
+  function stopAudio(){
+    audioStopped=true;
+    if(currentAudio){currentAudio.onended=null;currentAudio.onerror=null;currentAudio.pause();currentAudio.src='';currentAudio.load();currentAudio=null;}
+    setSpeakBtnPlaying(false);
+  }
+  function speakText(text){
+    stopAudio();audioStopped=false;
+    const tok=getToken();
+    const url='/api/speak?text='+encodeURIComponent(text)+(tok?'&token='+encodeURIComponent(tok):'');
+    currentAudio=new Audio();currentAudio.preload='auto';
+    currentAudio.oncanplay=function(){
+      if(audioStopped)return;
+      this.play().catch(()=>{});
+      setSpeakBtnPlaying(true);
+    };
+    currentAudio.onended=function(){
+      setSpeakBtnPlaying(false);
+      currentAudio=null;
+    };
+    currentAudio.onerror=function(){currentAudio=null;};
+    currentAudio.src=url;
+  }
+  function toggleSpeak(){
+    if(currentAudio&&!currentAudio.paused)stopAudio();
+    else if(window._lastReply)speakText(window._lastReply);
+  }
+  function escH(s){
+    return String(s==null?'':s)
+      .replace(/&/g,'&amp;')
+      .replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;')
+      .replace(/'/g,'&#39;');
+  }
+  async function sendTest(){
+    const inp=document.getElementById('testInput');
+    const box=document.getElementById('chatBox');
+    const txt=inp.value.trim();if(!txt)return;
+    box.innerHTML+=`<div class="msg-row"><div class="msg-role user">You</div><div class="msg-bubble">${escH(txt)}</div></div>`;
+    const tid='t'+Date.now();
+    box.innerHTML+=`<div class="msg-row" id="${tid}"><div class="msg-role assistant">Jarvis</div><div class="msg-bubble typing">Thinking...</div></div>`;
+    box.scrollTop=box.scrollHeight;
+    document.getElementById('speakBtn').style.display='none';
+    inp.value='';
+    try{
+      const res=await apiFetch('/api/test-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt})});
+      const te=document.getElementById(tid);if(te)te.remove();
+      if(res.error){
+        box.innerHTML+=`<div class="msg-row"><div class="msg-role assistant">Jarvis</div><div class="msg-bubble" style="color:var(--red)">Error: ${escH(res.error)}</div></div>`;
+      }else{
+        let iotTags='';
+        if(res.iot&&res.iot.length>0){
+          for(const rawItem of res.iot){
+            try{
+              const c=JSON.parse(rawItem);
+              if(c.action==='led')iotTags+=`<span style="font-size:11px;color:var(--green);margin-left:8px">💡 Light ${escH(String(c.state).toUpperCase())}</span>`;
+              else if(c.action==='volume')iotTags+=`<span style="font-size:11px;color:var(--blue);margin-left:8px">🔊 Vol ${escH(c.level)}%</span>`;
+              else if(c.action==='play_http')iotTags+=`<span style="font-size:11px;color:var(--red);margin-left:8px">🎵 ${escH(c.title)}</span>`;
+            }catch(e){}
+          }
+        }
+        box.innerHTML+=`<div class="msg-row"><div class="msg-role assistant">Jarvis ${iotTags}</div><div class="msg-bubble">${escH(res.reply)}</div></div>`;
+        window._lastReply=res.reply;
+        document.getElementById('speakBtn').style.display='inline-flex';
+        if(document.getElementById('autoSpeak').checked)speakText(res.reply);
+      }
+    }catch(e){
+      const te=document.getElementById(tid);if(te)te.remove();
+      box.innerHTML+=`<div class="msg-row"><div class="msg-role assistant">Jarvis</div><div class="msg-bubble" style="color:var(--red)">Error: ${escH(e.message)}</div></div>`;
+    }
+    box.scrollTop=box.scrollHeight;
+    load();
+  }
+  async function saveSettings(){
+    await apiFetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,city:document.getElementById('city').value,prompt:document.getElementById('prompt').value,voice:document.getElementById('voice').value})});
+    const m=document.getElementById('saveMsg');m.style.display='block';setTimeout(()=>m.style.display='none',2500);
+  }
+  async function addMem(){
+    const inp=document.getElementById('memInput');
+    const f=inp.value.trim();if(!f)return;
+    inp.value='';
+    await apiFetch('/api/memory',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fact:f})});
+    load();
+  }
+  async function delMem(id){
+    await apiFetch('/api/memory/'+encodeURIComponent(id),{method:'DELETE'});
+    load();
+  }
+  async function ledCtrl(s){await apiFetch('/api/led/'+encodeURIComponent(s),{method:'POST'});}
+  async function playMusic(presetQ,kind){
+    const inp=document.getElementById('musicQuery');
+    const q=(presetQ!==undefined?presetQ:inp.value).trim();
+    if(!q)return;
+    const st=document.getElementById('musicStatus');
+    st.style.color='var(--dim)';st.textContent='Searching & starting HTTP stream...';
+    try{
+      const res=await apiFetch('/api/music/play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,kind:kind||'auto'})});
+      if(res.ok){st.style.color='var(--green)';st.textContent='▶ Streaming: '+res.info;}
+      else{st.style.color='var(--red)';st.textContent='Error: '+(res.info||'Failed');}
+    }catch(e){
+      st.style.color='var(--red)';st.textContent='Error: '+e.message;
+    }
+    load();
+  }
+  async function stopMusic(){
+    await apiFetch('/api/music/stop',{method:'POST'});
+    const st=document.getElementById('musicStatus');
+    if(st){st.style.color='var(--dim)';st.textContent='Stopped.';}
+    load();
+  }
+  async function setVolume(v){
+    v=Math.max(0,Math.min(100,parseInt(v)||0));
+    document.getElementById('volSlider').value=v;
+    document.getElementById('volVal').textContent=v+'%';
+    await apiFetch('/api/volume/'+v,{method:'POST'});
+  }
+  async function clearMem(){await apiFetch('/api/clear',{method:'POST'});load();}
+  async function load(){
+    let r;
+    try{
+      r=await apiFetch('/api/state');
+    }catch(e){
+      return;
+    }
+    const conn=r.connected;
+    const b=document.getElementById('espBadge');
+    b.textContent=conn?'ESP32 Online':'ESP32 Offline';b.className='badge '+(conn?'online':'offline');
+    const isMongo=(r.db_backend==='mongodb');
+    const dbB=document.getElementById('dbBadge');
+    if(dbB){dbB.textContent=isMongo?'MongoDB Atlas':'Local SQLite';dbB.className='badge '+(isMongo?'online':'offline');}
+    const dbN=document.getElementById('dbNote');
+    if(dbN){dbN.textContent=isMongo?'Permanently synced with MongoDB Atlas (last 50 messages shown)':'Using local SQLite (set MONGODB_URI on Render for persistent storage)';}
+    document.getElementById('espDot').style.color=conn?'var(--green)':'var(--red)';
+    const es=document.getElementById('esp32Status');
+    if(es){es.textContent=conn?'🟢 Connected':'🔴 Disconnected';es.style.color=conn?'var(--green)':'var(--red)';}
+    if(!window.loadedOnce){
+      document.getElementById('name').value=r.settings.name||'Jarvis';
+      if(document.getElementById('city'))document.getElementById('city').value=r.settings.city||'Indore';
+      document.getElementById('prompt').value=r.settings.prompt||'';
+      document.getElementById('voice').value=r.settings.voice||'hi-IN-SwaraNeural';
+      window.loadedOnce=true;
+    }
+    if(r.settings&&r.settings.volume!==undefined){
+      const v=parseInt(r.settings.volume);
+      const sl=document.getElementById('volSlider');
+      if(!isNaN(v)&&sl&&document.activeElement!==sl&&!window._draggingVol){
+        sl.value=v;
+        document.getElementById('volVal').textContent=v+'%';
+      }
+    }
+    const ml=document.getElementById('memoryList');
+    if(ml){
+      if(r.memories&&r.memories.length>0){
+        ml.innerHTML=r.memories.map(m=>`<div class="iot-row" style="padding:10px 14px;margin-bottom:8px"><div><div style="font-size:13px">${escH(m.fact)}</div><div style="font-size:10px;color:var(--dim);margin-top:2px">${escH(m.created_at||'')}</div></div><button class="btn btn-red btn-sm" onclick="delMem(${Number(m.id)||0})">🗑</button></div>`).join('');
+      }else{ml.innerHTML='<div style="color:var(--dim);font-size:13px">No long-term memories saved yet.</div>';}
+    }
+    const hl=document.getElementById('historyList');
+    if(hl){
+      if(r.history&&r.history.length>0){
+        hl.innerHTML=r.history.map(m=>{
+          const roleCls=m.role==='user'?'user':'assistant';
+          return `<div class="hist-item"><div class="hist-role ${roleCls}">${escH(String(m.role||'').toUpperCase())} <span class="hist-time">${escH(m.timestamp||'')}</span></div><div>${escH(m.content)}</div></div>`;
+        }).join('');
+      }else{hl.innerHTML='<div style="color:var(--dim);font-size:13px">No history yet.</div>';}
+    }
+    const ms=r.music||{};
+    const mt=document.getElementById('musicTitle'),mso=document.getElementById('musicSource');
+    if(mt&&mso){
+      if(ms.playing){mt.textContent='🎵 '+(ms.title||'Playing');mt.style.color='var(--green)';mso.textContent='HTTP Stream via '+(ms.source||'');}
+      else{mt.textContent='Nothing playing';mt.style.color='var(--text)';mso.textContent='Idle';}
+    }
+    const rl=r.rate_limit||{};
+    if(rl.req_remaining!=null){
+      const rr=parseInt(rl.req_remaining)||0,rl2=parseInt(rl.req_limit)||1;
+      const tr=parseInt(rl.tok_remaining)||0,tl=parseInt(rl.tok_limit)||1;
+      const rP=Math.round(rr/rl2*100),tP=Math.round(tr/tl*100);
+      const rC=rP>50?'var(--green)':rP>20?'var(--yellow)':'var(--red)';
+      const tC=tP>50?'var(--blue)':tP>20?'var(--yellow)':'var(--red)';
+      document.getElementById('reqRem').textContent=rr.toLocaleString();document.getElementById('reqRem').style.color=rC;
+      document.getElementById('reqLim').textContent=`of ${rl2.toLocaleString()} | Reset: ${rl.req_reset||'—'}`;
+      document.getElementById('reqBar').style.cssText=`width:${rP}%;background:${rC}`;
+      document.getElementById('tokRem').textContent=tr.toLocaleString();document.getElementById('tokRem').style.color=tC;
+      document.getElementById('tokLim').textContent=`of ${tl.toLocaleString()} | Reset: ${rl.tok_reset||'—'}`;
+      document.getElementById('tokBar').style.cssText=`width:${tP}%;background:${tC}`;
+      document.getElementById('quotaNote').textContent='';
+      const mn=document.getElementById('modelName');if(mn)mn.textContent=rl.model||'—';
+    }
+  }
+  load();
+  setInterval(()=>{if(!document.hidden)load();},4000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
+</script>
+</body>
+</html>
